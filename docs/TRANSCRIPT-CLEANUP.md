@@ -18,7 +18,8 @@ a sixty-second one.
 ## What it removes
 
 - Fillers: um, uh, er, ah, hmm, and soft fillers such as "you know", "I mean" and "like"
-  where they carry no meaning.
+  where they carry no meaning. A unit after a number ("5 mm"), an all-caps acronym ("the ER")
+  and "like" before a quantity ("for like 30 minutes") stay.
 - Stutters and repeated words: "the the report", "I, I think". Deliberate repeats such as
   "very, very" or "no, no, no" stay.
 - False starts: "I was, I went to the store" keeps "I went to the store".

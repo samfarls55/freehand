@@ -8,7 +8,8 @@ public static partial class DictationCleanup
 {
     private const RegexOptions Plain = RegexOptions.CultureInvariant;
     private const RegexOptions Caseless = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-    private const string Filler = "(?:um+|uh+|uhm|erm|er|ah+|hmm+|mm+)";
+    // Not a unit after a number ("5 mm") or an all-caps acronym ("the ER").
+    private const string Filler = @"(?<!\d\s*)(?-i:(?![A-Z]{2,}\b))(?:um+|uh+|uhm|erm|er|ah+|hmm+|mm+)";
     private const string Soft = "(?:" + Filler + "|you know|i mean|like|kind of|sort of)";
     // Python sorts the cues by length, longest first, keeping list order for ties.
     private const string Cue = "(?:scratch that|sorry i mean|no actually|or actually|correction|make that|or rather|no sorry"
@@ -30,9 +31,9 @@ public static partial class DictationCleanup
         "scratch that no wait sorry i mean actually or make rather correction oops my bad");
     private static readonly HashSet<string> Days = Set("monday tuesday wednesday thursday friday saturday sunday today tomorrow tonight yesterday");
     private static readonly HashSet<string> Months = Set("january february march april may june july august september october november december");
-    private static readonly HashSet<string> WordNumbers = Set(
-        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
-        + "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million half quarter");
+    private const string NumberWords = "zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen"
+        + "|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|half|quarter";
+    private static readonly HashSet<string> WordNumbers = Set(NumberWords.Replace('|', ' '));
     private static readonly HashSet<string> Pronouns = Set("i we you he she they it");
     // Words after which a comma rarely ends a list item: dropping a filler there drops both commas.
     private static readonly HashSet<string> Function = Set(
@@ -295,7 +296,8 @@ public static partial class DictationCleanup
     private static partial Regex SentenceBreak();
 
     // Filler "like" right after a preposition: "a person on like a white background".
-    [GeneratedRegex(@"(?<!\bkind )(?<!\bsort )\b(for|on|in|with|into|from|at|by|of) like (?=[\w$])", Caseless)]
+    // Before a quantity it means "about": "for like 30 minutes".
+    [GeneratedRegex(@"(?<!\bkind )(?<!\bsort )\b(for|on|in|with|into|from|at|by|of) like (?=[\w$])(?![$€£]?\d)(?!(?:" + NumberWords + @")\b)", Caseless)]
     private static partial Regex LikeAfterPreposition();
     // Filler "like" before an article after a verb that does not take a comparison:
     // "it should have like a badge". Before a number it means "about", so it stays.

@@ -87,9 +87,9 @@ public sealed class CleanupTagger
     {
         var ids = new List<int>(words.Count * 2) { _classify };
         var firstPiece = new int[words.Count];
+        Array.Fill(firstPiece, -1);
         for (var w = 0; w < words.Count; w++)
         {
-            firstPiece[w] = -1;
             var pieces = new List<int>();
             foreach (var token in PreTokenize(Normalize(words[w]))) WordPiece(token, pieces);
             if (pieces.Count == 0) continue;
@@ -325,7 +325,12 @@ public sealed class CleanupTagger
         var probabilities = DeleteProbabilities(words);
         var drop = new bool[words.Length];
         for (var i = 0; i < words.Length; i++)
-            drop[i] = probabilities[i] >= 0.5f && !words[i].Contains("FREEHANDLITERAL", StringComparison.Ordinal);
+        {
+            // The model lowercases, so it reads the acronym "ER" as the filler "er".
+            var bare = words[i].Trim(Strip);
+            var acronym = bare.Length > 1 && bare.All(char.IsUpper);
+            drop[i] = probabilities[i] >= 0.5f && !acronym && !words[i].Contains("FREEHANDLITERAL", StringComparison.Ordinal);
+        }
         for (var i = 0; i < words.Length; i++)
         {
             if (!drop[i] || Bare(words[i]) != "like") continue;

@@ -25,6 +25,10 @@ public sealed class DictationCleanupTests
     [InlineData("We saw brown bears, grizzly bears, and black bears.")]
     [InlineData("It was kind of like the old one.")]
     [InlineData("No, I don't think so.")]
+    [InlineData("Wait for like 30 minutes.")]
+    [InlineData("Wait for like five minutes.")]
+    [InlineData("The gap is 5 mm wide.")]
+    [InlineData("Take him to the ER immediately.")]
     public void Deliberate_speech_is_kept(string text) => DictationCleanup.Clean(text).ShouldBe(text);
 
     [Fact]
