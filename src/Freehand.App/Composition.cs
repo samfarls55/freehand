@@ -91,12 +91,12 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
                 cleanupEnabled: () => _applied.CleanupEnabled,
                 recorded: (id, at, audio, speechText, text) =>
                 {
-                    if (_applied.SaveRecordings) _ = Task.Run(() => SaveRecording(id, at, audio, speechText, text));
+                    if (_applied.SaveRecordings) _ = Task.Run(() => SaveRecording(id, at, audio, speechText, text), CancellationToken.None);
                 });
             Engine.Completed += OnCompleted;
             Engine.Changed += OnEngineChanged;
             // Load the cleanup model off the UI thread now, so the first dictation does not wait for it.
-            if (_applied.CleanupEnabled) _ = Task.Run(() => CleanupTagger.Bundled);
+            if (_applied.CleanupEnabled) _ = Task.Run(() => CleanupTagger.Bundled, CancellationToken.None);
             Speech.Changed += (_, _) => { Logs.Write(Guid.Empty, "model-" + Speech.State); Changed?.Invoke(this, EventArgs.Empty); };
         }
         else
