@@ -40,7 +40,7 @@ archive before extraction with Windows `tar`, then verifies each model file sepa
 
 ## Make a change
 
-1. Start from current `main` and create a branch named `codex/<change>`.
+1. Start from current `main` and create a branch.
 2. Make the change. Update dictionary vectors first if correction semantics change.
 3. Quit the installed app from its tray menu, then run `dev.ps1`. Only one copy can
    own the global dictation key. Re-run the command after quitting the development
