@@ -11,7 +11,7 @@ internal static class Program
         if (args is ["--folder", var chosen]) folder = Path.GetFullPath(chosen);
         else if (args.Length != 0)
         {
-            Console.Error.WriteLine("Usage: Freehand.Recorder [--folder PATH]");
+            await Console.Error.WriteLineAsync("Usage: Freehand.Recorder [--folder PATH]");
             return 2;
         }
 
