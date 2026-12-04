@@ -72,6 +72,14 @@ public sealed class RecorderTests : IDisposable
     }
 
     [Fact]
+    public void An_empty_take_is_refused_so_the_prompt_stays_unrecorded()
+    {
+        var set = new TestSet(_folder, Prompts);
+        Assert.Throws<ArgumentOutOfRangeException>(() => set.Keep(Prompts[2], []));
+        Assert.Equal(0, new TestSet(_folder, Prompts).RecordedCount);
+    }
+
+    [Fact]
     public void Wave_is_16_kHz_mono_float32()
     {
         var bytes = Wave.Encode([0.5f, -0.5f]);

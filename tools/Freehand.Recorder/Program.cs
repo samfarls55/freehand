@@ -44,6 +44,12 @@ internal static class Program
                     samples = await recording.ConfigureAwait(false);
                 }
 
+                if (samples.Length == 0)
+                {
+                    Console.WriteLine("Nothing was captured. Recording again.");
+                    continue;
+                }
+
                 var warnings = Take.Inspect(samples, prompt);
                 Console.Write(string.Create(CultureInfo.InvariantCulture, $"{samples.Length / 16000.0:0.0} s"));
                 Console.ForegroundColor = ConsoleColor.Yellow;

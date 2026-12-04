@@ -57,6 +57,8 @@ internal sealed class TestSet
 
     public void Keep(Prompt prompt, float[] samples)
     {
+        // The evaluator rejects an empty WAV, which would abort scoring of the whole manifest.
+        ArgumentOutOfRangeException.ThrowIfZero(samples.Length);
         var audioPath = "clips/" + prompt.Id + ".wav";
         var wave = Wave.Encode(samples);
         File.WriteAllBytes(Path.Combine(_folder, audioPath), wave);
