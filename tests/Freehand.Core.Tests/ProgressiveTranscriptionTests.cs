@@ -74,7 +74,7 @@ public sealed class ProgressiveTranscriptionTests
         var speech = new ObservedSpeech { FailSecondSegment = true };
         var key = new FakeHotkeySource();
         var injector = new RecordingTextInjector();
-        await using var engine = new DictationEngine(capture, key, speech, injector, () => []);
+        await using var engine = new DictationEngine(capture, key, speech, injector, () => [], cleanupEnabled: () => false);
         key.Press();
         capture.Send(Tone(31 * AudioChunk.SampleRate));
         await speech.Failed.Task.WaitAsync(TimeSpan.FromSeconds(2));

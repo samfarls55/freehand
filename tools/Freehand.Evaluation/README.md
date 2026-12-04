@@ -66,30 +66,11 @@ including loading. It excludes Avalonia UI and other Freehand instances. Working
 sets may double-count shared pages. These figures do not establish whole-app RAM
 or Wispr Flow parity. Transcript text is omitted unless `-IncludeText` is supplied.
 
-The executable also accepts `--cleanup-manifest PATH` to run a pinned local
-cleanup model after real ASR and the existing Core normalization. Invoke the
-evaluator directly when using these additional options:
+Each trial records the engine's transcript cleanup outcome and time. With text
+included, the report retains the transcript from before cleanup separately.
 
-```powershell
-dotnet run --project tools/Freehand.Evaluation -c Release -- `
-  artifacts/publish/Freehand.App.exe artifacts/model-cache/parakeet-110m `
-  work/accuracy-evaluation/fleurs-en-us/manifest.json work/cleanup-replay.json `
-  --cleanup-manifest work/prepared-cleanup/cleanup-manifest.json `
-  --realtime --repeat 3 --include-text
-```
-
-Cleanup is warmed once with a synthetic sentence before recording; its complete
-first-use time is reported separately. `--skip-cleanup-warmup` includes that
-startup in the first actual cleanup call. The evaluator deliberately overrides
-cleanup's idle timeout to one hour so a long recording does not unload a worker
-whose ready-state performance is being measured. The report records that
-evaluation-only override. It does not validate production idle/readiness policy.
-The per-trial cleanup outcome distinguishes applied, unchanged, rejected and
-failed results; fallback is not model success. With text included, the report
-retains normalized original, provider input and provider output separately.
-
-With cleanup enabled, simultaneous memory samples include evaluator, ASR worker
-and cleanup worker, including initialization and inference. On Linux, private
+Simultaneous memory samples include the evaluator and ASR worker, including
+initialization and inference. On Linux, private
 commit is omitted because process private memory does not establish the Windows
 commit metric. A research-only Linux native runtime may be selected through the
 inherited loader path without changing production packages; retain its exact
@@ -97,16 +78,9 @@ version, source and hashes beside the report. The resulting replay still exclude
 desktop UI, real microphone/hotkey activity and physical foreground delivery.
 It cannot certify Windows whole-app RAM or the complete delivery SLA.
 
-Memory reports retain host, ASR and cleanup working sets at the sampled total
-peak, plus each component's separate maximum. The separate maxima may occur at
-different instants and must not be added to create a synthetic total. CPU counters
-before and after cleanup record host, ASR worker and cleanup worker processor time
-during that interval. In particular, ASR CPU activity during cleanup can expose
-overlap that a wall-clock subtraction cannot identify. Counter precision depends
-on the OS (Linux commonly reports scheduler ticks); missing or exited processes
-yield omitted counters. These few process queries add measurement overhead.
-Provider failures retain a fixed diagnostic code or exception type, excluding
-exception messages that might contain transcript data.
+Memory reports retain host and ASR working sets at the sampled total peak, plus
+each component's separate maximum. The separate maxima may occur at different
+instants and must not be added to create a synthetic total.
 Per-trial allocation and GC counters are read before capture and after completed
 timing, without forcing collection. Managed heap size is an estimate, and the
 committed GC byte count describes the last collection. These host-only diagnostics
