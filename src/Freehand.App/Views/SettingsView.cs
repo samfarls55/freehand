@@ -23,6 +23,7 @@ public sealed class SettingsView : UserControl
     private readonly ToggleSwitch _inject = Switch("Insert text into the focused app");
     private readonly ToggleSwitch _history = Switch("Keep transcript history");
     private readonly ToggleSwitch _cleanup = Switch("Clean up dictated text");
+    private readonly ToggleSwitch _recordings = Switch("Save recordings for tuning");
     private readonly ToggleSwitch _login = Switch("Start at Windows login");
     private readonly ToggleSwitch _updates = Switch("Check for updates automatically");
     private readonly NumericUpDown _idle = new() { Minimum = 1, Maximum = 60, Increment = 1, Width = 100 };
@@ -50,6 +51,7 @@ public sealed class SettingsView : UserControl
         _inject.IsCheckedChanged += (_, _) => { if (!_syncing) Save(_settings.Data with { InjectText = _inject.IsChecked == true }); };
         _history.IsCheckedChanged += (_, _) => { if (!_syncing) Save(_settings.Data with { KeepHistory = _history.IsChecked == true }); };
         _cleanup.IsCheckedChanged += (_, _) => { if (!_syncing) Save(_settings.Data with { CleanupEnabled = _cleanup.IsChecked == true }); };
+        _recordings.IsCheckedChanged += (_, _) => { if (!_syncing) Save(_settings.Data with { SaveRecordings = _recordings.IsChecked == true }); };
         _login.IsCheckedChanged += (_, _) => { if (!_syncing) Save(_settings.Data with { StartAtLogin = _login.IsChecked == true }); };
         _updates.IsCheckedChanged += (_, _) => { if (!_syncing) Save(_settings.Data with { CheckForUpdates = _updates.IsChecked == true }); };
         _idle.ValueChanged += (_, _) => { if (!_syncing && _idle.Value is { } value) Save(_settings.Data with { IdleModelMinutes = (int)value }); };
@@ -64,6 +66,7 @@ public sealed class SettingsView : UserControl
                         SettingRow("Insert text into the focused app", _inject),
                         SettingRow("Keep transcript history", _history),
                         SettingRow("Clean up dictated text", _cleanup),
+                        SettingRow("Save recordings for tuning", _recordings),
                     } }),
                     Group("System", new StackPanel { Children =
                     {
@@ -106,6 +109,7 @@ public sealed class SettingsView : UserControl
             _key.Synchronize(_settings.Data.DictationKeys);
             _inject.IsChecked = _settings.Data.InjectText; _history.IsChecked = _settings.Data.KeepHistory;
             _cleanup.IsChecked = _settings.Data.CleanupEnabled;
+            _recordings.IsChecked = _settings.Data.SaveRecordings;
             _login.IsChecked = _settings.Data.StartAtLogin; _idle.Value = _settings.Data.IdleModelMinutes;
             _updates.IsChecked = _settings.Data.CheckForUpdates;
             _warning.Text = _settings.Data.DictationKeys.Contains(0xA5) ? "Right Alt is AltGr on many European layouts. This can interfere with typing @, €, \\ and |." : "";

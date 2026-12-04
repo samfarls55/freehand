@@ -108,6 +108,7 @@ public sealed class DictationEngine : IAsyncDisposable
     private readonly DiagnosticLog? _log;
     private readonly DictationOptions _options;
     private readonly Func<bool> _cleanupEnabled;
+    private readonly Action<Guid, DateTimeOffset, IReadOnlyList<ReadOnlyMemory<float>>, string, string>? _recorded;
     private readonly object _sync = new();
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _recording;
@@ -142,13 +143,15 @@ public sealed class DictationEngine : IAsyncDisposable
     public DictationEngine(IAudioCapture capture, IHotkeySource hotkey, ITranscriber transcriber,
         ITextInjector injector, Func<IReadOnlyList<DictionaryEntry>> dictionary, IClock? clock = null,
         Func<bool>? injectEnabled = null, IForegroundWindow? foreground = null,
-        DiagnosticLog? log = null, DictationOptions? options = null, Func<bool>? cleanupEnabled = null)
+        DiagnosticLog? log = null, DictationOptions? options = null, Func<bool>? cleanupEnabled = null,
+        Action<Guid, DateTimeOffset, IReadOnlyList<ReadOnlyMemory<float>>, string, string>? recorded = null)
     {
         _capture = capture; _hotkey = hotkey; _speech = transcriber; _injector = injector;
         _dictionary = dictionary; _clock = clock ?? SystemClock.Instance;
         _injectEnabled = injectEnabled ?? (() => true); _foreground = foreground; _log = log;
         _options = options ?? new DictationOptions();
         _cleanupEnabled = cleanupEnabled ?? (() => true);
+        _recorded = recorded;
         ArgumentOutOfRangeException.ThrowIfLessThan(_options.MaxSegmentSeconds, 1, nameof(options));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(_options.MaxSegmentSeconds, AudioSegmenter.MaxSegmentSeconds, nameof(options));
         Subscribe(_hotkey);
@@ -398,6 +401,7 @@ public sealed class DictationEngine : IAsyncDisposable
                 DeliveryOutcome.TargetChanged => "Focus changed. Copy the transcript to your original application.",
                 _ => "Delivery may be incomplete. Check the target and copy the text. It will not be sent again automatically." });
         _log?.Write(job.Id, "finished-" + delivery, result.ProcessingTime);
+        _recorded?.Invoke(job.Id, result.At, job.Audio, raw, corrected);
         Completed?.Invoke(this, result);
     }
     /// <summary>Applies <see cref="DictationCleanup"/> without touching dictionary replacements.</summary>

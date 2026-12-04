@@ -41,6 +41,8 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     public DictionaryFile Dictionary { get; }
     /// <summary>Bounded transcript pages.</summary>
     public TranscriptStore Transcripts { get; }
+    /// <summary>Opt-in recordings for tuning the speech model.</summary>
+    public TuningArchive Tuning { get; } = new(TuningArchive.DefaultDirectory);
     /// <summary>Dictation orchestration.</summary>
     public DictationEngine? Engine { get; }
     /// <summary>App-owned speech worker.</summary>
@@ -86,7 +88,11 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
             Engine = new DictationEngine(capture, hotkey, Speech, injector, () => Dictionary.Entries,
                 injectEnabled: () => _applied.InjectText, foreground: desktop, log: Logs,
                 options: new DictationOptions { MaxSegmentSeconds = ModelResolver.PreferredMaxSegmentSeconds },
-                cleanupEnabled: () => _applied.CleanupEnabled);
+                cleanupEnabled: () => _applied.CleanupEnabled,
+                recorded: (id, at, audio, speechText, text) =>
+                {
+                    if (_applied.SaveRecordings) _ = Task.Run(() => SaveRecording(id, at, audio, speechText, text));
+                });
             Engine.Completed += OnCompleted;
             Engine.Changed += OnEngineChanged;
             Speech.Changed += (_, _) => { Logs.Write(Guid.Empty, "model-" + Speech.State); Changed?.Invoke(this, EventArgs.Empty); };
@@ -225,6 +231,11 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
         try { await Models.VerifyAsync(_lifetime.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+    private void SaveRecording(Guid id, DateTimeOffset at, IReadOnlyList<ReadOnlyMemory<float>> audio, string speechText, string text)
+    {
+        try { Tuning.Save(id, at, audio, speechText, text); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Logs.Write(id, "tuning-" + e.GetType().Name); }
     }
     private void OnCompleted(object? sender, DictationResult result)
     {

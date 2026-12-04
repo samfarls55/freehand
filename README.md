@@ -140,7 +140,7 @@ When cleanup changes the text, **Copy original** retrieves the transcript from b
 
 ### Local data and privacy
 
-Freehand processes audio and transcripts locally. It does not upload recordings or transcripts to an inference service. Recording buffers stay in memory, including a failed recording awaiting Retry or Discard. Quitting discards unresolved audio after confirmation.
+Freehand processes audio and transcripts locally. It does not upload recordings or transcripts to an inference service. Recording buffers stay in memory, including a failed recording awaiting Retry or Discard. Quitting discards unresolved audio after confirmation. Recordings are saved only when you turn on **Save recordings for tuning** in Settings. It is off by default and writes each recording as a WAV file, with its transcript, to `%LOCALAPPDATA%/Freehand/tuning` so the speech model can be tuned to your voice. Delete that folder to remove them.
 
 The default data folder is `%LOCALAPPDATA%\Freehand`:
 

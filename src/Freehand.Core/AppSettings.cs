@@ -35,6 +35,9 @@ public sealed record SettingsData
     /// <summary>Whether to remove fillers, stutters and repeated words before delivering text.</summary>
     public bool CleanupEnabled { get; init; } = true;
 
+    /// <summary>Whether to save each recording and its transcript locally for tuning the speech model.</summary>
+    public bool SaveRecordings { get; init; }
+
     /// <summary>Minutes after accepted work completes before the worker exits.</summary>
     public int IdleModelMinutes { get; init; } = 5;
     /// <summary>Login startup is enabled for new installations.</summary>

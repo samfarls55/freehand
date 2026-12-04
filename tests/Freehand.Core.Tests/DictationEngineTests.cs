@@ -81,6 +81,23 @@ public sealed class DictationEngineTests
         completed.Corrections[0].To.ShouldBe("Claude Code");
     }
 
+    [Fact]
+    public async Task Each_finished_recording_is_offered_with_what_the_model_heard()
+    {
+        var hotkey = new FakeHotkeySource();
+        var offered = new List<(int Samples, string SpeechText, string Text)>();
+        await using var engine = new DictationEngine(FakeAudioCapture.Tone(1.0), hotkey,
+            new FakeTranscriber("um I use cloud code"), new RecordingTextInjector(), () => [DictionaryEntry.Correction("cloud code", "Claude Code")],
+            recorded: (_, _, audio, speechText, text) => offered.Add((audio.Sum(a => a.Length), speechText, text)));
+
+        await DictateAsync(hotkey, engine);
+
+        offered.ShouldHaveSingleItem();
+        offered[0].Samples.ShouldBeGreaterThan(0);
+        offered[0].SpeechText.ShouldBe("um I use cloud code");
+        offered[0].Text.ShouldBe("I use Claude Code");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
