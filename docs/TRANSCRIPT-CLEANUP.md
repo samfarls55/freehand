@@ -1,8 +1,19 @@
 # Transcript cleanup
 
-Freehand tidies each transcript with fixed rules in `src/Freehand.Core/DictationCleanup.cs`.
-It runs in the app process after dictionary correction and number formatting, before the
-single text insertion. There is no model, worker, download or network call.
+Freehand tidies each transcript in two passes, in the app process, after dictionary
+correction and number formatting and before the single text insertion:
+
+1. `src/Freehand.Core/CleanupTagger.cs` runs a small ELECTRA model (14M parameters,
+   27 MB fp16, embedded in Freehand.Core) that marks the words cleanup can delete. A
+   deletion is kept only when the words around it show it is safe: a filler, a stutter
+   that repeats the next words, a restart, or a correction whose repair replaces every
+   content word it removes. Anything else stays.
+2. The fixed rules in `src/Freehand.Core/DictationCleanup.cs` catch what the model missed
+   and tidy punctuation.
+
+There is no worker, download or network call. The model loads in the background at startup
+(about 80 ms, about 120 MB) and takes about 40 ms for a ten-second transcript and 135 ms for
+a sixty-second one.
 
 ## What it removes
 
@@ -34,7 +45,14 @@ setting applies from the next recording.
 When cleanup changes the text, **Copy original** in the main window and in history returns
 the transcript from before cleanup. History saves both versions only when history is on.
 
-## Changing the rules
+## Changing the rules or the model
 
-`tests/Freehand.Core.Tests/dictation-cleanup-vectors.json` specifies the expected output for
-each input. Change the vectors first, then the rules, and run the Core tests.
+`tests/Freehand.Core.Tests/dictation-cleanup-vectors.json` specifies the rules' expected
+output for each input. Change the vectors first, then the rules, and run the Core tests.
+
+The model is trained and exported by the scripts in `work/lean/tagger` (git-ignored).
+`export_weights.py` writes `src/Freehand.Core/Resources/cleanup-tagger.bin` and
+`tests/Freehand.Core.Tests/cleanup-tagger-vectors.json`, which checks the C# tokenizer and
+forward pass against PyTorch. `cleanup-pipeline-vectors.json` holds the reference output of
+model plus rules on the synthetic cleanup sets; regenerate it with `tag_eval.py` after
+changing either.

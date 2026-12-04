@@ -404,7 +404,7 @@ public sealed class DictationEngine : IAsyncDisposable
         _recorded?.Invoke(job.Id, result.At, job.Audio, raw, corrected);
         Completed?.Invoke(this, result);
     }
-    /// <summary>Applies <see cref="DictationCleanup"/> without touching dictionary replacements.</summary>
+    /// <summary>Applies <see cref="CleanupTagger"/> and then <see cref="DictationCleanup"/> without touching dictionary replacements.</summary>
     /// <remarks>
     /// Each replacement is hidden behind one placeholder word, so cleanup sees ordinary text.
     /// Cleanup is rejected unless every placeholder survives exactly once, in order.
@@ -419,7 +419,7 @@ public sealed class DictationEngine : IAsyncDisposable
             masked.Append(original, at, protectedRanges[i].Start - at).Append(Placeholder(i));
             at = protectedRanges[i].Start + protectedRanges[i].Length;
         }
-        var cleaned = DictationCleanup.Clean(masked.Append(original, at, original.Length - at).ToString());
+        var cleaned = DictationCleanup.Clean(CleanupTagger.Bundled.Apply(masked.Append(original, at, original.Length - at).ToString()));
         var restored = new StringBuilder(cleaned.Length);
         at = 0;
         for (var i = 0; i < protectedRanges.Count; i++)

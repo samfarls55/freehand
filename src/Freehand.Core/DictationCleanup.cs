@@ -210,7 +210,7 @@ public static partial class DictationCleanup
                     }
                 }
                 // "Mark, sorry, Mike".
-                if (start < 0 && char.IsUpper(clause[0][0]) && !Pronouns.Contains(head) && !Days.Contains(head) && !Months.Contains(head)
+                if (start < 0 && char.IsUpper(clause[0][0]) && !Pronouns.Contains(head.Split('\'')[0]) && !Days.Contains(head) && !Months.Contains(head)
                     && char.IsUpper(before[window[0]][0]) && window[0] > 0)
                 {
                     start = window[0];

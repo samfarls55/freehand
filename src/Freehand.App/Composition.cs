@@ -95,6 +95,8 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
                 });
             Engine.Completed += OnCompleted;
             Engine.Changed += OnEngineChanged;
+            // Load the cleanup model off the UI thread now, so the first dictation does not wait for it.
+            if (_applied.CleanupEnabled) _ = Task.Run(() => CleanupTagger.Bundled);
             Speech.Changed += (_, _) => { Logs.Write(Guid.Empty, "model-" + Speech.State); Changed?.Invoke(this, EventArgs.Empty); };
         }
         else
