@@ -2,20 +2,18 @@
 
 [![Windows build](https://github.com/samfarls55/freehand/actions/workflows/windows.yml/badge.svg)](https://github.com/samfarls55/freehand/actions/workflows/windows.yml)
 
-Freehand is a local dictation app for Windows. Hold Right Ctrl, speak, and release. It transcribes your recording on your computer, applies your dictionary corrections, formats numbers and currency, optionally cleans up the complete transcript with a local model, and inserts the result at the caret in the app where you started.
+Freehand is a local dictation app for Windows. Hold Right Ctrl, speak, and release. It transcribes your recording on your computer, applies your dictionary corrections, formats numbers and currency, removes fillers and false starts, and inserts the result at the caret in the app where you started.
 
-The installer includes the speech model, the cleanup model and their runtimes, so cleanup works on first launch. You don't need an account, API key, GPU, or separate speech service. Dictation and prepared cleanup run offline.
+The installer includes the speech model and its runtime. You don't need an account, API key, GPU, or separate speech service. Dictation runs offline.
 
 [Download for Windows x64](https://github.com/samfarls55/freehand/releases/latest) · [Report a problem](https://github.com/samfarls55/freehand/issues) · [Build from source](#build-from-source)
-
-Cleanup is experimental and opt-in. See [local transcript cleanup](docs/TRANSCRIPT-CLEANUP.md) for its accuracy and licensing.
 
 ## What it does
 
 - Dictates into a focused text field with a global push-to-talk key.
 - Runs NVIDIA Parakeet TDT 110M locally through sherpa-onnx, using CPU inference.
 - Applies explicit corrections for names, product names, and phrases.
-- Offers final local transcript cleanup, with the original available for recovery.
+- Removes fillers, stutters and false starts, with the original available for recovery.
 - Keeps a searchable transcript history, with copy and delete controls.
 - Runs in the Windows tray and can start when you sign in.
 - Releases the speech model after five idle minutes by default.
@@ -29,8 +27,8 @@ This release supports English dictation and ships as a Windows x64 package. ARM6
 
 - Windows 11 on a 64-bit Intel or AMD PC. Windows 10 and Windows on ARM have not been validated for this release.
 - A working microphone, selected as your Windows default input device.
-- Free disk space for the installed models, downloaded installer, repair cache, and temporary setup and rollback copies. Cleanup setup downloads a separate local model into your profile and needs additional space for the model and its temporary setup files.
-- Enough available memory for the speech worker. The smaller model retained about 191 MiB in isolated tests on the development machine. That speech-only measurement excludes the desktop interface, temporary inference buffers, and the separate cleanup model. Enabling cleanup needs enough additional RAM for its model and runtime. Usage and complete-output time depend on your computer.
+- Free disk space for the installed models, downloaded installer, repair cache, and temporary setup and rollback copies.
+- Enough available memory for the speech worker. The smaller model retained about 191 MiB in isolated tests on the development machine. That measurement excludes the desktop interface and temporary inference buffers. Usage and complete-output time depend on your computer.
 
 The installer includes .NET and the native speech dependencies. You don't need to install .NET or developer tools to use Freehand.
 
@@ -90,7 +88,7 @@ The first recording loads the model while you speak, so it can take longer to fi
 
 Closing the main window keeps Freehand running. Right-click its tray icon for **Show**, **Settings**, or **Quit**. Opening Freehand again shows the existing app.
 
-In Settings, you can change the dictation key, automatic text insertion, transcript history, local cleanup, login startup, and speech-model idle timeout. Changes apply without restarting. An active dictation finishes with the settings it started with.
+In Settings, you can change the dictation key, automatic text insertion, transcript history, transcript cleanup, login startup, and speech-model idle timeout. Changes apply without restarting. An active dictation finishes with the settings it started with.
 
 To set a custom shortcut, open **Settings**, click the current **Push-to-talk key**, hold the key or combination you want, then release all keys. Freehand saves it automatically and restores it when you next open the app. Single keys, modifier-only combinations, and combinations of several ordinary keys are supported. Left and right modifiers are distinct. Choose **Cancel** to keep your previous shortcut.
 
@@ -132,25 +130,17 @@ Recognition uses up to 40 distinct dictionary phrases. Phrases longer than 256 c
 
 Freehand formats unambiguous English numbers, dollar amounts, cents, decimals, and percentages after transcription. For example, `twenty five dollars` becomes `$25`, and `twenty five percent` becomes `25%`. It preserves small standalone words such as `one` in `one step at a time`.
 
-Explicit dictionary replacements keep their exact text, including whitespace, and saved terms are protected from number formatting. Ambiguous forms such as `twenty twenty six` and `five dollars fifty` remain unchanged. These local rules add no inference model and do not rewrite grammar or remove false starts. Optional local cleanup runs afterward.
+Explicit dictionary replacements keep their exact text, including whitespace, and saved terms are protected from number formatting. Ambiguous forms such as `twenty twenty six` and `five dollars fifty` remain unchanged. These local rules add no inference model and do not rewrite grammar. Transcript cleanup runs afterward.
 
-### Local transcript cleanup
+### Transcript cleanup
 
-**Settings > Clean up dictated text** enables a separate local editor after dictionary correction and number formatting. It processes the complete dictation before text insertion. The app shows **Cleaning up** while it waits for the full response. Keep the original text field focused until processing finishes.
+**Settings > Clean up dictated text** removes fillers such as "um" and "you know", stutters, repeated words, false starts and spoken self-corrections. It is on by default. It runs in the app with fixed rules, after dictionary correction and number formatting. It only deletes words, apart from expanding "wanna" and "gonna", and never changes your dictionary replacements. See [transcript cleanup](docs/TRANSCRIPT-CLEANUP.md) for the rules.
 
-The editor is intended to remove fillers, accidental repetition and spoken false starts while preserving your meaning. Dictionary replacements must keep their exact literal text. An unavailable model, incomplete response, failed verification or timeout leaves the existing normalized transcript in place. Cleanup does not retry speech recognition or automatically insert a second version.
-
-The selected model can still weaken emphasis, add formatting, or leave spoken corrections partly cleaned. Structural checks do not catch every meaning change. See [local transcript cleanup](docs/TRANSCRIPT-CLEANUP.md) for its measured accuracy before deciding whether to enable it.
-
-When cleanup changes the text, **Copy original** retrieves the dictionary-corrected, number-formatted transcript from before model editing. With history enabled, the original is available beside the saved result. With history disabled, the main window still offers **Copy** and **Copy original** for the latest result held in memory; that result is not saved and lasts until replaced or you quit Freehand.
-
-The installer bundles the pinned cleanup model and runtime, about 250 MB. The model is derived from ScribeKey Fast by ScribeKey; its licenses are installed with it. Missing or damaged cleanup assets leave ordinary dictation available. In the **Cleanup model** section of Settings you can also select a prepared local bundle, return to the bundled model, or reload existing assets. Cleanup runs locally with no account, API key or separate model service. Its worker unloads after its configured idle interval, independently of the speech-model timeout.
-
-For source builds, asset preparation and the explicit speech-only package option, see [local transcript cleanup](docs/TRANSCRIPT-CLEANUP.md).
+When cleanup changes the text, **Copy original** retrieves the transcript from before cleanup. With history enabled, the original is available beside the saved result. With history disabled, the main window still offers **Copy** and **Copy original** for the latest result held in memory; that result is not saved and lasts until replaced or you quit Freehand.
 
 ### Local data and privacy
 
-Freehand processes audio and transcript cleanup locally. It does not upload recordings or transcripts to an inference service. The cleanup worker receives only the current transcript; it does not receive audio, clipboard contents, screen context, or earlier dictations. Recording buffers stay in memory, including a failed recording awaiting Retry or Discard. Quitting discards unresolved audio after confirmation.
+Freehand processes audio and transcripts locally. It does not upload recordings or transcripts to an inference service. Recording buffers stay in memory, including a failed recording awaiting Retry or Discard. Quitting discards unresolved audio after confirmation.
 
 The default data folder is `%LOCALAPPDATA%\Freehand`:
 
@@ -161,7 +151,7 @@ The default data folder is `%LOCALAPPDATA%\Freehand`:
 | `transcripts.jsonl` | Saved transcript history, including pre-cleanup originals when present, only when enabled |
 | `logs/` | Diagnostic states, timing, job IDs, and failure types |
 | `verification/` | Model verification cache |
-| `models/cleanup/` | Cleanup assets acquired through Settings setup in older versions |
+| `models/cleanup/` | Unused cleanup model from older versions. You can delete it. |
 | `installer/` | Saved installer for repair |
 
 History is enabled by default. Turn it off in Settings to stop saving new transcripts and their originals. The latest result and its pre-cleanup original can still remain in memory for copying. Use **Delete all** in the Transcriptions view to remove existing history. Logs do not contain audio or transcript text. Local history files are plain text, so handle them like other personal documents.
@@ -170,7 +160,7 @@ History is enabled by default. Turn it off in Settings to stop saving new transc
 
 Freehand checks for updates shortly after startup and every six hours while running. When a newer release is available, choose **Update** or **Later**. You can also use **Settings > Check for updates**, or turn off automatic checks there.
 
-After you accept, Freehand downloads and verifies the installer. Installation waits for recording, transcription, cleanup, and text delivery to finish. Retry or discard any retained recording before updating. Setup preserves your settings, dictionary, and history, checks the updated app, and reopens its main window. If installed verification fails, setup restores the previous installation and attempts to reopen it.
+After you accept, Freehand downloads and verifies the installer. Installation waits for recording, transcription, and text delivery to finish. Retry or discard any retained recording before updating. Setup preserves your settings, dictionary, and history, checks the updated app, and reopens its main window. If installed verification fails, setup restores the previous installation and attempts to reopen it.
 
 Copies installed before automatic updates were added need one manual update from the [latest release](https://github.com/samfarls55/freehand/releases/latest). You can always download and run a newer installer yourself.
 
@@ -189,8 +179,7 @@ To uninstall, open **Windows Settings > Apps > Installed apps > Freehand > Unins
 | The model says installed but unloaded | This is normal before the first dictation or after the idle timeout. Start a recording to load it. |
 | The first transcript takes longer | Model loading happens on demand. Keep the text field focused until processing completes. |
 | Missing or damaged model | Run setup again or use **Repair bundled model**. A custom directory must contain the exact pinned assets. |
-| Cleanup says no model is installed | Choose **Use bundled cleanup** in Settings, or run the installer again to repair the bundled model. Ordinary dictation remains available. |
-| Cleanup changed wording you wanted to keep | Use **Copy original** for the pre-cleanup text, and turn off **Clean up dictated text** to use dictionary correction and number formatting alone. |
+| Cleanup changed wording you wanted to keep | Use **Copy original** for the pre-cleanup text, and turn off **Clean up dictated text** to keep every word you said. |
 | Processing fails twice | Fix the reported problem, then use **Retry**, or choose **Discard** before recording again. |
 | Text was transcribed but not inserted | Keep the original field focused and enable automatic insertion in Settings. Use **Copy** if the app does not accept simulated text input. |
 | An administrator window receives no text | Windows can block input from a normally launched app into an elevated window. Use **Copy** and paste manually. |
@@ -238,7 +227,7 @@ The build treats compiler and analyzer warnings as errors. Keep dependency versi
 pwsh -File .\scripts\build-release.ps1 -Dotnet (Get-Command dotnet).Source
 ```
 
-The script publishes a self-contained x64 app, downloads the pinned speech model and known speech fixture, verifies their SHA-256 hashes, collects dependency notices, and embeds the complete package in the installer. It also downloads the pinned cleanup model, adapter, runtime and licenses, verifies them, and embeds the prepared bundle; invalid cleanup metadata fails packaging. An internet connection is needed for NuGet restore and uncached downloads. The speech model files total about 130 MiB and the cleanup bundle about 250 MB. Downloads are cached under `artifacts/` for later builds.
+The script publishes a self-contained x64 app, downloads the pinned speech model and known speech fixture, verifies their SHA-256 hashes, collects dependency notices, and embeds the complete package in the installer. An internet connection is needed for NuGet restore and uncached downloads. The speech model files total about 130 MiB. Downloads are cached under `artifacts/` for later builds.
 
 The script can reuse matching model files from your installed app or its build cache. To use an existing download in another folder:
 
@@ -246,9 +235,7 @@ The script can reuse matching model files from your installed app or its build c
 pwsh -File .\scripts\build-release.ps1 -Dotnet (Get-Command dotnet).Source -ModelSource 'C:\models\parakeet-110m'
 ```
 
-That directory must contain the files listed in [packaging/model-manifest.json](packaging/model-manifest.json). A different model revision will fail verification. The cache is only a build input. The installed app uses its own bundled speech files; Settings cleanup setup keeps its separate assets in the local data profile.
-
-The isolated `dev.ps1` preview includes validated setup metadata without downloading cleanup weights, so **Set up cleanup** is available in its Settings. To run the selected model from LFS instead, use `pwsh -File ./scripts/dev-scribekey.ps1`. Existing profile selections and an explicit `-CleanupSource` are preserved. Release packaging bundles the selected default. Use `build-release.ps1 -SkipCleanup` or `verify.ps1 -Package -SkipCleanup` when deliberately creating a baseline package with no cleanup assets. `-CleanupSource` on `build-release.ps1` embeds an already verified custom bundle, provided the final installer remains below the 2 GiB release limit. See [local transcript cleanup](docs/TRANSCRIPT-CLEANUP.md) for offline cache reuse and exact artifact verification.
+That directory must contain the files listed in [packaging/model-manifest.json](packaging/model-manifest.json). A different model revision will fail verification. The cache is only a build input. The installed app uses its own bundled speech files.
 
 Build outputs are:
 
@@ -272,7 +259,7 @@ $check = Start-Process -FilePath $app -ArgumentList '--selftest' -Wait -PassThru
 if ($check.ExitCode -ne 0) { throw "Self-test failed with exit code $($check.ExitCode)." }
 ```
 
-With the full package present, this checks dictionary and storage behavior, reflected Windows platform loading, native speech-model loading, known speech transcription, and speech-worker stop/restart. When cleanup assets are bundled, as in default packages, it also starts the actual cleanup worker and requires a complete response; that startup check is not a quality benchmark. It does not verify physical microphone capture or hotkey delivery into another app. The installer also runs this check against the installed executable.
+With the full package present, this checks dictionary and storage behavior, reflected Windows platform loading, native speech-model loading, known speech transcription, and speech-worker stop/restart. It does not verify physical microphone capture or hotkey delivery into another app. The installer also runs this check against the installed executable.
 
 The [Windows workflow](.github/workflows/windows.yml) builds, tests, packages, and runs the published self-test. Its downloadable artifact contains the installer and checksum.
 Merging application changes to `main` publishes a GitHub Release after upgrade and rollback checks also pass. See
@@ -288,7 +275,6 @@ Start with an [issue](https://github.com/samfarls55/freehand/issues) for a bug o
 | `src/Freehand.Core` | Dictation coordination, settings, dictionary storage, and paged history |
 | `src/Freehand.Speech` | Model verification, speech worker, protocol, and Parakeet inference |
 | `src/Freehand.Dictionary` | Literal dictionary corrections |
-| `src/Freehand.Cleanup` | Local transcript-editor protocol, artifact verification, and worker lifecycle |
 | `src/Freehand.Abstractions` | Capture, hotkey, delivery, lifecycle, and process interfaces |
 | `src/Freehand.Platform.Windows` | WASAPI, keyboard hook, SendInput, and Windows process ownership |
 | `packaging` | Installer, pinned model manifest, and third-party notices |
@@ -306,4 +292,4 @@ Freehand derives from the Windows implementation in [Pat Simmons's Murmur reposi
 
 This repository is public, but it does not grant a new software license. The upstream repository had no license file when this release was prepared. Public availability does not establish an open-source license or grant general reuse rights. Resolve the applicable permissions before redistributing or adapting the application code.
 
-The speech model and dependencies have their own licenses. The pinned Parakeet distribution identifies its model license as CC-BY-4.0, and sherpa-onnx uses Apache-2.0. Attribution and dependency notices are included in [packaging/THIRD-PARTY-NOTICES.txt](packaging/THIRD-PARTY-NOTICES.txt) and each installed package's `licenses` folder. Prepared cleanup bundles, including those acquired through Settings, also preserve llama.cpp's MIT license, runtime notices, and the selected editor's model and base-model license texts. Those licenses do not license the Freehand application code.
+The speech model and dependencies have their own licenses. The pinned Parakeet distribution identifies its model license as CC-BY-4.0, and sherpa-onnx uses Apache-2.0. Attribution and dependency notices are included in [packaging/THIRD-PARTY-NOTICES.txt](packaging/THIRD-PARTY-NOTICES.txt) and each installed package's `licenses` folder. Those licenses do not license the Freehand application code.

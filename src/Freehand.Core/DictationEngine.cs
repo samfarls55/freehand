@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Threading.Channels;
 using Freehand.Abstractions;
@@ -17,8 +18,6 @@ public enum DictationState
     Preparing,
     /// <summary>Decoding segments.</summary>
     Transcribing,
-    /// <summary>Conservatively editing the complete transcript.</summary>
-    Cleaning,
     /// <summary>Restarting a failed worker.</summary>
     Recovering,
     /// <summary>Holding one failed recording.</summary>
@@ -108,10 +107,7 @@ public sealed class DictationEngine : IAsyncDisposable
     private readonly Func<bool> _injectEnabled;
     private readonly DiagnosticLog? _log;
     private readonly DictationOptions _options;
-    private readonly ITranscriptPostProcessor? _transcriptPostProcessor;
-    private readonly TimeSpan _cleanupTimeout;
     private readonly Func<bool> _cleanupEnabled;
-    private Task<string>? _cleanupPending;
     private readonly object _sync = new();
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _recording;
@@ -146,17 +142,12 @@ public sealed class DictationEngine : IAsyncDisposable
     public DictationEngine(IAudioCapture capture, IHotkeySource hotkey, ITranscriber transcriber,
         ITextInjector injector, Func<IReadOnlyList<DictionaryEntry>> dictionary, IClock? clock = null,
         Func<bool>? injectEnabled = null, IForegroundWindow? foreground = null,
-        DiagnosticLog? log = null, DictationOptions? options = null,
-        ITranscriptPostProcessor? transcriptPostProcessor = null, TimeSpan? cleanupTimeout = null,
-        Func<bool>? cleanupEnabled = null)
+        DiagnosticLog? log = null, DictationOptions? options = null, Func<bool>? cleanupEnabled = null)
     {
         _capture = capture; _hotkey = hotkey; _speech = transcriber; _injector = injector;
         _dictionary = dictionary; _clock = clock ?? SystemClock.Instance;
         _injectEnabled = injectEnabled ?? (() => true); _foreground = foreground; _log = log;
         _options = options ?? new DictationOptions();
-        _transcriptPostProcessor = transcriptPostProcessor;
-        _cleanupTimeout = cleanupTimeout ?? TimeSpan.FromMinutes(2);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(_cleanupTimeout, TimeSpan.Zero, nameof(cleanupTimeout));
         _cleanupEnabled = cleanupEnabled ?? (() => true);
         ArgumentOutOfRangeException.ThrowIfLessThan(_options.MaxSegmentSeconds, 1, nameof(options));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(_options.MaxSegmentSeconds, AudioSegmenter.MaxSegmentSeconds, nameof(options));
@@ -209,7 +200,7 @@ public sealed class DictationEngine : IAsyncDisposable
             var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _recording = recording; _released = released; SetState(DictationState.Recording);
             var job = _job;
-            var cleanupEnabled = _transcriptPostProcessor is not null && _cleanupEnabled();
+            var cleanupEnabled = _cleanupEnabled();
             // RecordAsync owns its recording and lifetime cancellation.
             _operation = Task.Run(() => RecordAsync(job, target, recording, released, cleanupEnabled), CancellationToken.None);
         }
@@ -239,7 +230,6 @@ public sealed class DictationEngine : IAsyncDisposable
             if (_speech is ISpeechSession session) await session.BeginWorkAsync(_lifetime.Token).ConfigureAwait(false);
             return await _speech.LoadAsync(_lifetime.Token).ConfigureAwait(false);
         });
-        if (cleanupEnabled) _ = Task.Run(() => WarmCleanupAsync(job), CancellationToken.None);
         Task<string>? transcript = null;
         try
         {
@@ -354,8 +344,9 @@ public sealed class DictationEngine : IAsyncDisposable
         if (job.CleanupEnabled)
         {
             var cleanupAt = Stopwatch.GetTimestamp();
-            (corrected, cleanupOutcome) = await CleanupAsync(job.Id, corrected, protectedRanges).ConfigureAwait(false);
+            (corrected, cleanupOutcome) = CleanUp(corrected, protectedRanges);
             cleanupTime = Stopwatch.GetElapsedTime(cleanupAt);
+            if (cleanupOutcome == TranscriptCleanupOutcome.Rejected) _log?.Write(job.Id, "cleanup-rejected");
         }
         _lifetime.Token.ThrowIfCancellationRequested();
         var transcriptTime = Stopwatch.GetElapsedTime(_releasedAt);
@@ -409,112 +400,37 @@ public sealed class DictationEngine : IAsyncDisposable
         _log?.Write(job.Id, "finished-" + delivery, result.ProcessingTime);
         Completed?.Invoke(this, result);
     }
-    private async Task<(string Text, TranscriptCleanupOutcome Outcome)> CleanupAsync(
-        Guid job, string original, IReadOnlyList<CorrectionRange> protectedRanges)
+    /// <summary>Applies <see cref="DictationCleanup"/> without touching dictionary replacements.</summary>
+    /// <remarks>
+    /// Each replacement is hidden behind one placeholder word, so cleanup sees ordinary text.
+    /// Cleanup is rejected unless every placeholder survives exactly once, in order.
+    /// </remarks>
+    private static (string Text, TranscriptCleanupOutcome Outcome) CleanUp(string original, IReadOnlyList<CorrectionRange> protectedRanges)
     {
         if (string.IsNullOrWhiteSpace(original)) return (original, TranscriptCleanupOutcome.Unchanged);
-        // A timed-out provider may ignore cancellation. Never overlap it with another job.
-        if (_cleanupPending is { IsCompleted: false }) return (original, TranscriptCleanupOutcome.Failed);
-        SetState(DictationState.Cleaning);
-        var (input, literals, markerPrefix) = ProtectLiterals(original, protectedRanges);
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        try
+        var masked = new StringBuilder(original.Length);
+        var at = 0;
+        for (var i = 0; i < protectedRanges.Count; i++)
         {
-            var processor = _transcriptPostProcessor!;
-            var token = stop.Token;
-            var operation = Task.Run(async () => await processor.ProcessAsync(input, token).ConfigureAwait(false), token);
-            _cleanupPending = operation;
-            _ = ObserveCleanupAsync(operation);
-            var output = await operation.WaitAsync(_cleanupTimeout, _lifetime.Token).ConfigureAwait(false);
-            _lifetime.Token.ThrowIfCancellationRequested();
-            if (!TryRestoreLiterals(output, literals, markerPrefix, out var restored) || !IsUsableCleanup(original, restored))
-            {
-                _log?.Write(job, "cleanup-rejected");
+            masked.Append(original, at, protectedRanges[i].Start - at).Append(Placeholder(i));
+            at = protectedRanges[i].Start + protectedRanges[i].Length;
+        }
+        var cleaned = DictationCleanup.Clean(masked.Append(original, at, original.Length - at).ToString());
+        var restored = new StringBuilder(cleaned.Length);
+        at = 0;
+        for (var i = 0; i < protectedRanges.Count; i++)
+        {
+            var placeholder = Placeholder(i);
+            var found = cleaned.IndexOf(placeholder, at, StringComparison.Ordinal);
+            if (found < 0 || cleaned.IndexOf(placeholder, found + placeholder.Length, StringComparison.Ordinal) >= 0)
                 return (original, TranscriptCleanupOutcome.Rejected);
-            }
-            return (restored, restored == original ? TranscriptCleanupOutcome.Unchanged : TranscriptCleanupOutcome.Applied);
+            restored.Append(cleaned, at, found - at).Append(original, protectedRanges[i].Start, protectedRanges[i].Length);
+            at = found + placeholder.Length;
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { await stop.CancelAsync().ConfigureAwait(false); throw; }
-        catch (TimeoutException)
-        {
-            await stop.CancelAsync().ConfigureAwait(false); _log?.Write(job, "cleanup-timeout");
-            return (original, TranscriptCleanupOutcome.TimedOut);
-        }
-        catch (Exception e)
-        {
-            await stop.CancelAsync().ConfigureAwait(false); _log?.Write(job, "cleanup-" + e.GetType().Name);
-            return (original, TranscriptCleanupOutcome.Failed);
-        }
+        var text = restored.Append(cleaned, at, cleaned.Length - at).ToString();
+        return (text, text == original ? TranscriptCleanupOutcome.Unchanged : TranscriptCleanupOutcome.Applied);
     }
-    private async Task WarmCleanupAsync(Guid job)
-    {
-        // Load the cleanup model while the user speaks. CleanupAsync retries a failed warm-up.
-        try { await _transcriptPostProcessor!.WarmAsync(_lifetime.Token).ConfigureAwait(false); }
-        catch (Exception e) { if (!_lifetime.IsCancellationRequested) _log?.Write(job, "cleanup-warm-" + e.GetType().Name); }
-    }
-    private static async Task ObserveCleanupAsync(Task<string> operation)
-    {
-        // Observe late failures without allowing their text to reach a completed job.
-        try { await operation.ConfigureAwait(false); }
-        catch (Exception) { }
-    }
-    private sealed record ProtectedLiteral(string Open, string Close, string Text);
-    private static (string Text, IReadOnlyList<ProtectedLiteral> Literals, string Prefix) ProtectLiterals(
-        string text, IReadOnlyList<CorrectionRange> ranges)
-    {
-        var prefix = "[[FREEHAND_LITERAL_" + Guid.NewGuid().ToString("N") + "_";
-        var output = new StringBuilder(text.Length);
-        var literals = new List<ProtectedLiteral>();
-        var sourceAt = 0;
-        foreach (var range in ranges)
-        {
-            var literal = new ProtectedLiteral(prefix + literals.Count + "_START]]", prefix + literals.Count + "_END]]",
-                text.Substring(range.Start, range.Length));
-            output.Append(text, sourceAt, range.Start - sourceAt);
-            output.Append(literal.Open).Append(literal.Text).Append(literal.Close);
-            sourceAt = range.Start + range.Length; literals.Add(literal);
-        }
-        output.Append(text, sourceAt, text.Length - sourceAt);
-        return (output.ToString(), literals, prefix);
-    }
-    private static bool TryRestoreLiterals(string output, IReadOnlyList<ProtectedLiteral> literals, string prefix, out string restored)
-    {
-        restored = string.Empty;
-        if (string.IsNullOrWhiteSpace(output)) return false;
-        var result = new StringBuilder(output.Length);
-        var sourceAt = 0;
-        foreach (var literal in literals)
-        {
-            var start = output.IndexOf(literal.Open, sourceAt, StringComparison.Ordinal);
-            if (start < 0 || output.IndexOf(literal.Open, StringComparison.Ordinal) != start
-                || output.IndexOf(literal.Open, start + literal.Open.Length, StringComparison.Ordinal) >= 0) return false;
-            var contentAt = start + literal.Open.Length;
-            var end = output.IndexOf(literal.Close, contentAt, StringComparison.Ordinal);
-            if (end < 0 || output.IndexOf(literal.Close, StringComparison.Ordinal) != end
-                || output.IndexOf(literal.Close, end + literal.Close.Length, StringComparison.Ordinal) >= 0
-                || !output.AsSpan(contentAt, end - contentAt).SequenceEqual(literal.Text)) return false;
-            result.Append(output, sourceAt, start - sourceAt).Append(literal.Text);
-            sourceAt = end + literal.Close.Length;
-        }
-        result.Append(output, sourceAt, output.Length - sourceAt);
-        restored = result.ToString();
-        return !restored.Contains(prefix, StringComparison.Ordinal);
-    }
-    private static bool IsUsableCleanup(string original, string output)
-    {
-        if (string.IsNullOrWhiteSpace(output) || output.Length > Math.Max(16_384L, (long)original.Length * 4 + 1024)
-            || output.Any(character => char.IsControl(character) && character is not ('\r' or '\n' or '\t'))) return false;
-        // Structural screening complements the provider's complete-output contract. It
-        // cannot establish semantic equivalence, or replace fidelity evaluation.
-        string[] framing = ["<think>", "</think>", "<|im_start|>", "<|im_end|>", "<|assistant|>", "<|endoftext|>"];
-        if (framing.Any(marker => output.Contains(marker, StringComparison.OrdinalIgnoreCase)
-            && !original.Contains(marker, StringComparison.OrdinalIgnoreCase))) return false;
-        string[] prefaces = ["Here is the cleaned", "Here's the cleaned", "Cleaned transcript:", "Corrected transcript:", "Cleaned text:", "Rewritten transcript:"];
-        var trimmed = output.TrimStart();
-        return !prefaces.Any(preface => trimmed.StartsWith(preface, StringComparison.OrdinalIgnoreCase)
-            && !original.TrimStart().StartsWith(preface, StringComparison.OrdinalIgnoreCase))
-            && (!trimmed.StartsWith("```", StringComparison.Ordinal) || original.TrimStart().StartsWith("```", StringComparison.Ordinal));
-    }
+    private static string Placeholder(int index) => "FREEHANDLITERAL" + index.ToString(CultureInfo.InvariantCulture) + "Q";
     /// <summary>Retries the retained recording with its original job ID.</summary>
     public void Retry()
     {
@@ -566,7 +482,6 @@ public sealed class DictationEngine : IAsyncDisposable
         Task pending;
         lock (_sync) { if (_disposed) return; _disposed = true; Unsubscribe(_hotkey); _hotkey.Dispose(); _lifetime.Cancel(); _recording?.Cancel(); _released?.TrySetResult(); SetState(DictationState.Stopping); pending = _operation; }
         await pending.ConfigureAwait(false); _failed = null;
-        try { if (_transcriptPostProcessor is not null) await _transcriptPostProcessor.DisposeAsync().ConfigureAwait(false); }
-        finally { await _capture.DisposeAsync().ConfigureAwait(false); await _speech.DisposeAsync().ConfigureAwait(false); _lifetime.Dispose(); }
+        await _capture.DisposeAsync().ConfigureAwait(false); await _speech.DisposeAsync().ConfigureAwait(false); _lifetime.Dispose();
     }
 }

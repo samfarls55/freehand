@@ -11,11 +11,9 @@ copies can discover. Merge or publish only when Sam explicitly requests shipping
 | Command | Result |
 |---|---|
 | `pwsh -File ./scripts/setup-dev.ps1` | Finds a compatible SDK or installs the pinned SDK locally, then restores dependencies |
-| `pwsh -File ./scripts/get-cleanup-assets.ps1` | Downloads and verifies the pinned selected cleanup bundle for development or explicit custom packaging |
 | `pwsh -File ./scripts/dev.ps1` | Builds and opens the development app with a separate data folder |
 | `pwsh -File ./scripts/verify.ps1` | Runs the Release build with warnings as errors and the .NET regression tests |
-| `pwsh -File ./scripts/verify.ps1 -Package` | Also bundles the selected cleanup model, creates the installer, and tests the published executable |
-| `pwsh -File ./scripts/verify.ps1 -Package -SkipCleanup` | Creates and verifies an explicit baseline installer without cleanup assets |
+| `pwsh -File ./scripts/verify.ps1 -Package` | Also creates the installer and tests the published executable |
 | `pwsh -File ./scripts/deploy-local.ps1` | Verifies and packages the changes, saves the previous repair installer, then updates the installed app |
 
 Tests that open Notepad or a test window, take the foreground, and send real keystrokes
@@ -24,9 +22,6 @@ locally only when you can leave the desktop alone while the tests run.
 
 Run commands from the repository root in PowerShell 7 on Windows x64. Each build
 command accepts `-Dotnet 'C:/path/to/dotnet.exe'` when the SDK is elsewhere.
-Packaging copies the Visual C++ runtime into the cleanup bundle, so the packaging
-machine needs the [x64 Visual C++ redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
-installed. GitHub's Windows runners already have it.
 
 ## First setup
 
@@ -42,20 +37,6 @@ Use `-ModelSource 'C:/models/parakeet-110m'` to select an existing download. Pac
 keeps a verified cache under `artifacts/model-cache` so later builds can reuse it.
 The model download is a pinned upstream `.tar.bz2` archive. Packaging verifies the
 archive before extraction with Windows `tar`, then verifies each model file separately.
-
-Packaging runs `get-cleanup-assets.ps1` to download, verify and prepare the
-selected cleanup model, adapter and runtime, then embeds that bundle under
-`models/cleanup`. Fresh installs run cleanup without a setup step. Downloads are
-cached by hash under `artifacts/cleanup-downloads`. `dev.ps1` still copies the
-acquisition metadata into its Debug output, so **Set up cleanup** remains
-available in the isolated preview without a build-time model download.
-Use `verify.ps1 -Package -SkipCleanup` only for an explicit baseline package
-without cleanup. Offline cache reuse and custom bundles are described in
-[local transcript cleanup](TRANSCRIPT-CLEANUP.md).
-
-`build-release.ps1 -CleanupSource` embeds an explicitly prepared Windows bundle
-instead of the selected default. `-SkipCleanup` omits bundled cleanup for an
-intentional baseline package.
 
 ## Make a change
 
@@ -79,19 +60,9 @@ It does not change Windows login startup. The first development launch uses a fr
 dictionary; add test rules there as needed. `dev.ps1 -BuildOnly` builds and prepares
 the profile without opening a window.
 
-Cleanup runs after dictionary correction and number formatting, before the
-existing single text delivery. Failed, rejected or incomplete output retains that
-normalized original. The latest result exposes **Copy original** when cleanup
-changed it, including in the main window with history disabled. Disabling history
-prevents both versions from being persisted; it does not remove the latest
-in-memory recovery text. Do not present that original as raw, unformatted ASR.
-
-Default release verification bundles the selected cleanup model, and the
-published `--selftest` must start its actual native worker and obtain a complete
-response. Dictation with cleanup still requires its own verification. This validates bundle startup and
-protocol completion; it does not establish editing quality, Windows laptop
-latency, or physical microphone/hotkey delivery. Model comparisons must retain
-raw outputs and separate model quality from application fallback behavior.
+Transcript cleanup runs in process after dictionary correction and number
+formatting, before the single text delivery. See [transcript cleanup](TRANSCRIPT-CLEANUP.md)
+for its rules and test vectors.
 
 The SonarQube job runs the .NET tests under the pinned `dotnet-coverage` tool and
 the deployment-script tests under Pester 6.2.0. It imports both reports into the
@@ -149,9 +120,9 @@ verifies the package before previewing the installation.
 
 The release and updater channel carries one installer strictly below 2 GiB.
 `New-FreehandInstaller` checks the complete runtime, compressed payload and trailer
-size before replacing an installer. The bundled cleanup model is about 250 MB;
-a much larger model would need a separate download. Raising a timeout or updater
-limit cannot change GitHub's per-asset release limit.
+size before replacing an installer. A much larger model would need a separate
+download. Raising a timeout or updater limit cannot change GitHub's per-asset
+release limit.
 
 Merging to `main` is the decision to ship. The Windows workflow automatically:
 

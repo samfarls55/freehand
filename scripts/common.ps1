@@ -19,7 +19,7 @@ function New-FreehandInstaller([string]$PublishDirectory, [string]$Runtime, [str
         # Include the payload digest (32 bytes), length (8), and magic (8) in the limit.
         $installerSize = (Get-Item -LiteralPath $Runtime).Length + (Get-Item -LiteralPath $zip).Length + 48L
         if ($installerSize -ge 2GB) {
-            throw 'Installer must be smaller than 2 GiB for GitHub Releases and automatic updates. Use Settings cleanup setup instead of embedding large model weights.'
+            throw 'Installer must be smaller than 2 GiB for GitHub Releases and automatic updates.'
         }
         Copy-Item -LiteralPath $Runtime -Destination $Destination -Force
         $archiveStream = [IO.File]::OpenRead($zip)

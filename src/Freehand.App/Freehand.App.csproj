@@ -11,7 +11,7 @@
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- Retain quick tiered compilation while avoiding dynamic PGO overhead in
-         the measured local speech/cleanup path. -->
+         the measured local speech path. -->
     <TieredPGO>false</TieredPGO>
   </PropertyGroup>
 
@@ -31,7 +31,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Freehand.Core\Freehand.Core.csproj" />
-    <ProjectReference Include="..\Freehand.Cleanup\Freehand.Cleanup.csproj" />
     <ProjectReference Include="..\Freehand.Speech\Freehand.Speech.csproj" />
   </ItemGroup>
 
