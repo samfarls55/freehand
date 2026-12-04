@@ -272,7 +272,7 @@ internal static partial class Program
             : engine.Feedback?.Outcome.ToString() ?? engine.State.ToString());
     }
 
-    private static Clip[] ReadManifest(JsonElement document, string directory)
+    internal static Clip[] ReadManifest(JsonElement document, string directory)
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);
         return document.GetProperty("clips").EnumerateArray().Select(element =>
@@ -292,7 +292,7 @@ internal static partial class Program
         }).ToArray();
     }
 
-    private static float[] ReadWave(string path)
+    internal static float[] ReadWave(string path)
     {
         var bytes = File.ReadAllBytes(path);
         if (bytes.Length < 44 || !bytes.AsSpan(0, 4).SequenceEqual("RIFF"u8) || !bytes.AsSpan(8, 4).SequenceEqual("WAVE"u8))

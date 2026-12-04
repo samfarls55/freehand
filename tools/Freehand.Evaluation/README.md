@@ -122,6 +122,7 @@ deadline bounds a broken evaluation; it is not the product latency target.
 Personal recordings can use a local manifest with a `clips` array. Each entry
 needs `id`, `audioPath`, `reference`, and optionally `sha256`. Audio must be 16 kHz
 mono PCM16 or float32 WAV. Keep private audio and transcripts in ignored folders.
+`tools/Freehand.Recorder` records such a set.
 Use an empty reference for silence controls. Their word error rate is undefined,
 so the report omits it and still reports insertions. Digital silence also omits
 RMS dBFS because its logarithmic level is undefined.
