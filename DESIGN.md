@@ -344,10 +344,17 @@ the model and "download failed" in amber beside a cream Retry. When the installe
 GPU model doesn't load, the row names it in amber with no action. The CPU model's
 idle release row shows only while the CPU model is served.
 
-The push-to-talk field is a bordered pill displaying the saved combination.
-Selecting it records simultaneous keys and saves after every key is released.
+Shortcuts are drawn as keycaps, one per key, wherever they appear: the
+push-to-talk field, the footer, and the empty history line. Each cap shows a
+symbol in ink (⌃ Ctrl, ⇧ Shift, ⌥ Alt, ⊞ Win, ␣ Space, ↵ Enter, ⇥ Tab, ⌫, ⎋, ⇪,
+arrows), the key's name in muted, and a small L or R legend for sided modifiers.
+Letters and other single characters are ink. Arrow keys show only their arrow.
+
+The push-to-talk field is a transparent button holding the saved keycaps, warming
+on hover. Selecting it outlines it in cream while it listens, records
+simultaneous keys, and saves after every key is released.
 Cancel appears beneath the field during capture, so Escape and Tab can be bound.
-Long combinations wrap in the field. The footer shows one keycap per key, clips
+Long combinations wrap within 250 DIPs in the field. The footer shows one keycap per key, clips
 long combinations at its column edge, and exposes the full shortcut on hover. Capture pauses dictation and
 cancels when the view or window closes or hides.
 

@@ -127,21 +127,6 @@ internal static class Panels
         return grid;
     }
 
-    /// <summary>One bordered keycap per key in a formatted shortcut.</summary>
-    public static StackPanel Keycaps(string shortcut, double size = Tokens.Fonts.Label)
-    {
-        var caps = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Space.Tight, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var key in shortcut.Split(" + "))
-            caps.Children.Add(new Border
-            {
-                BorderBrush = Tokens.Brushes.Seam, BorderThickness = new Thickness(Tokens.Border.Hairline, Tokens.Border.Hairline, Tokens.Border.Hairline, Tokens.Border.Hairline * 2),
-                Background = Tokens.Brushes.Panel, CornerRadius = new CornerRadius(Tokens.Radius.Field - Tokens.Space.Hair),
-                Padding = new Thickness(Tokens.Space.Snug, Tokens.Space.Hair), VerticalAlignment = VerticalAlignment.Center,
-                Child = Text(key, size, muted: true),
-            });
-        return caps;
-    }
-
     /// <summary>A quiet centered line in the reading face, with optional content beneath.</summary>
     public static Control EmptyState(string label, Control? below = null)
     {

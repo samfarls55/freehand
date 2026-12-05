@@ -295,7 +295,7 @@ public sealed class MainWindow : Window
         if (shortcut != _shortcutText)
         {
             _shortcutText = shortcut;
-            _shortcut.Content = Panels.Keycaps(shortcut);
+            _shortcut.Content = new KeyLegend(shortcut);
             ToolTip.SetTip(_shortcut, shortcut);
             Avalonia.Automation.AutomationProperties.SetName(_shortcut, "Push-to-talk key: " + shortcut);
         }

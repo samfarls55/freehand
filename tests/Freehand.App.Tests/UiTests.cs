@@ -4,11 +4,13 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Freehand.App.Controls;
 using Freehand.App.Design;
 using Freehand.App.Views;
 using Freehand.Core;
@@ -96,7 +98,7 @@ public sealed class MainWindowTests
             persisted.Data.InjectText.ShouldBeFalse(); persisted.Data.KeepHistory.ShouldBeFalse();
             persisted.Data.PushToTalkKey.ShouldBe(0xA1);
             data.Settings.Update(data.Settings.Data with { PushToTalkKey = 0xA3, KeepHistory = true });
-            view.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Right Ctrl").ShouldBeTrue();
+            view.GetVisualDescendants().OfType<KeyLegend>().Any(k => k.Shortcut == "Right Ctrl").ShouldBeTrue();
             toggles[1].IsChecked.ShouldBe(true);
         }
         finally { window.Close(); }
@@ -192,7 +194,7 @@ public sealed class MainWindowTests
         try
         {
             window.ShowSection("History"); window.UpdateLayout();
-            window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Right Ctrl").ShouldBeTrue();
+            window.GetVisualDescendants().OfType<KeyLegend>().Any(k => k.Shortcut == "Right Ctrl").ShouldBeTrue();
             UiCapture.Save(window, "compact-history-empty-880.png");
             window.ShowSection("Dictionary"); window.UpdateLayout();
             UiCapture.Save(window, "compact-dictionary-empty-880.png");
@@ -216,6 +218,24 @@ public sealed class MainWindowTests
             var deadline = DateTime.UtcNow.AddSeconds(2);
             while (actions.Opacity < 1 && DateTime.UtcNow < deadline) { Thread.Sleep(16); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
             actions.Opacity.ShouldBe(1);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void Shortcut_keycaps_show_a_symbol_the_name_and_the_side()
+    {
+        using var data = new UiData(); data.Seed();
+        data.Settings.Update(data.Settings.Data with { PushToTalkKeys = [0xA2, 0x5B, 0x20] });
+        var window = data.Window(); window.Show();
+        try
+        {
+            window.ShowSection("Settings"); window.UpdateLayout();
+            var footer = window.GetVisualDescendants().OfType<KeyLegend>().First(k => k.Shortcut == "Left Ctrl + Left Win + Space");
+            footer.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text)
+                .ShouldBe(["⌃", "Ctrl", "L", "⊞", "Win", "L", "␣", "Space"]);
+            new KeyLegend("Up").GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text).ShouldBe(["↑"]);
+            UiCapture.Save(window, "keycaps-settings-880.png");
         }
         finally { window.Close(); }
     }

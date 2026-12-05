@@ -5,6 +5,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Freehand.App.Controls;
 using Freehand.App.Design;
 using Freehand.Core;
 
@@ -97,7 +98,7 @@ public sealed class TranscriptionsView : UserControl
         var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Space.Base, Children =
         {
             Panels.Serif("Hold", Tokens.Fonts.Empty, muted: true, italic: true),
-            Panels.Keycaps(_shortcut(), Tokens.Fonts.Body),
+            new KeyLegend(_shortcut(), Tokens.Fonts.Body),
             Panels.Serif("and speak", Tokens.Fonts.Empty, muted: true, italic: true),
         } };
         var mark = new Image
