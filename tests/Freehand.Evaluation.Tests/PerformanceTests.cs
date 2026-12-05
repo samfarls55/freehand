@@ -20,23 +20,29 @@ public sealed class PerformanceTests : IDisposable
     [Fact]
     public async Task The_latency_gate_is_the_nearest_rank_95th_percentile_plus_the_delivery_reserve()
     {
-        // Twenty short clips: eighteen decode at once, one after 300 ms and one after 600 ms.
-        // By nearest rank the 95th percentile is the 19th of 20, the 300 ms clip, not the slowest.
+        // Twenty short clips: eighteen decode at once, one after 150 ms and one after 1200 ms.
+        // By nearest rank the 95th percentile is the 19th of 20, the 150 ms clip, not the slowest.
+        // Wall-clock overhead only adds time (it reached 160 ms under CI coverage), so the bounds are one-sided
+        // and the gates leave 350 ms of room either way.
         var set = new TestSetFolder(TestSet);
         for (var index = 0; index < 18; index++) set.Add("short-" + index, "short", "one two", audio: TestSetFolder.Tone(1));
         set.Add("slow", "short", "one two", audio: TestSetFolder.Tone(1.5)).Add("slowest", "short", "one two", audio: TestSetFolder.Tone(2)).Write();
-        var speech = new TimedSpeech("one two", seconds => seconds switch { < 1.25 => 0, < 1.75 => 300, _ => 600 });
+        var speech = new TimedSpeech("one two", seconds => seconds switch { < 1.25 => 0, < 1.75 => 150, _ => 1200 });
 
-        var passing = await RunAsync(speech, NoReserves with { DeliveryReserveMilliseconds = 50 });
-        var failing = await RunAsync(speech, NoReserves with { DeliveryReserveMilliseconds = 250 });
+        var passing = await RunAsync(speech, NoReserves);
+        var failing = await RunAsync(speech, NoReserves with { DeliveryReserveMilliseconds = 400 });
 
         var row = Class(passing.Report, "10 s");
+        var p50 = row.GetProperty("P50Milliseconds").GetDouble();
+        var p95 = row.GetProperty("P95Milliseconds").GetDouble();
+        var max = row.GetProperty("MaxMilliseconds").GetDouble();
         Assert.Equal(20, row.GetProperty("Trials").GetInt32());
-        Assert.InRange(row.GetProperty("P95Milliseconds").GetDouble(), 300, 450);
-        Assert.InRange(row.GetProperty("MaxMilliseconds").GetDouble(), 600, 750);
-        Assert.InRange(row.GetProperty("P50Milliseconds").GetDouble(), 0, 150);
-        Assert.Equal(50, row.GetProperty("DeliveryReserveMilliseconds").GetDouble());
-        Assert.Equal(row.GetProperty("P95Milliseconds").GetDouble() + 50, row.GetProperty("GatedP95Milliseconds").GetDouble());
+        Assert.True(p95 >= 150 && p95 < 1200, $"p95 {p95} should be the 150 ms clip");
+        Assert.True(max >= 1200, $"max {max} should be the 1200 ms clip");
+        Assert.True(p50 < p95, $"p50 {p50} should be a fast clip");
+        Assert.Equal(400, Class(failing.Report, "10 s").GetProperty("DeliveryReserveMilliseconds").GetDouble());
+        var failingRow = Class(failing.Report, "10 s");
+        Assert.Equal(failingRow.GetProperty("P95Milliseconds").GetDouble() + 400, failingRow.GetProperty("GatedP95Milliseconds").GetDouble());
         Assert.True(Gate(passing.Report, "latency 10 s").GetProperty("Passed").GetBoolean());
         Assert.Equal(0, passing.ExitCode);
         Assert.Equal(500, Gate(failing.Report, "latency 10 s").GetProperty("Limit").GetDouble());
