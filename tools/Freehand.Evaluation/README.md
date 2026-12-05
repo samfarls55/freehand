@@ -32,6 +32,23 @@ JSON report goes to ignored `artifacts/benchmark/<time>-<split>/report.json` and
 unless `-IncludeText` is given. The exit code is non-zero when the accuracy gate fails or any
 clip errors. Use `-TestSet`, `-App`, `-ModelSource` or `-Dotnet` to override the defaults.
 
+The report records the conditions of the run: the app's build, the speech model with its
+profile, segment length and decoder setting, the GPU (from `nvidia-smi`), AC or battery power,
+and whether another Freehand process was running when it started. On battery, latency gates
+are marked not counted and don't fail the run, because a laptop GPU slows down on battery.
+
+To see whether a change helped or hurt, pass an earlier report:
+
+```powershell
+pwsh -File scripts/benchmark.ps1 -Compare artifacts/benchmark/<time>-tuning/report.json
+```
+
+The console and the JSON `Comparison` then show the earlier value, the new value, the change
+and better, worse or same for every gate both reports carry (overall accuracy, each latency
+class, memory) and for accuracy in each category. A report from a different split or a
+different test set (its manifest hashes differ) is refused before any clip is replayed, with
+exit code 2.
+
 Prepare 60 public English read-speech clips with pinned source and audio hashes:
 
 ```powershell
