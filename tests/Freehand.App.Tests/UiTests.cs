@@ -223,7 +223,7 @@ public sealed class MainWindowTests
     }
 
     [AvaloniaFact]
-    public void Shortcut_keycaps_show_an_icon_the_side_and_the_name()
+    public void Shortcut_keycaps_are_joined_by_plus_signs()
     {
         using var data = new UiData(); data.Seed();
         data.Settings.Update(data.Settings.Data with { PushToTalkKeys = [0xA2, 0x5B, 0x20] });
@@ -232,8 +232,8 @@ public sealed class MainWindowTests
         {
             window.ShowSection("Settings"); window.UpdateLayout();
             var footer = window.GetVisualDescendants().OfType<KeyLegend>().First(k => k.Shortcut == "Left Ctrl + Left Win + Space");
-            footer.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ShouldBe(["Left", "Ctrl", "Left", "Win", "Space"]);
-            footer.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Count().ShouldBe(2);
+            footer.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ShouldBe(["Left", "Ctrl", "+", "Left", "Win", "+", "Space"]);
+            footer.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Count().ShouldBe(1);
             var up = new KeyLegend("Up");
             up.GetLogicalDescendants().OfType<TextBlock>().ShouldBeEmpty();
             up.GetLogicalDescendants().OfType<Avalonia.Controls.Shapes.Path>().Count().ShouldBe(1);

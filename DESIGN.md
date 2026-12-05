@@ -308,10 +308,10 @@ The f mark is a shipping raster, `Assets/brand-mark.png`, derived from
 tab swash is authored vector geometry taken from the f's crossbar: a filled cream
 stroke 46 DIPs wide that tapers at the left and ends in a rounded terminal at the
 right. Search, overflow, and the recording-level bars are also vector geometry.
-Keycap symbols are bold [Phosphor](https://phosphoricons.com) icons (MIT,
-`Assets/Icons/Phosphor-LICENSE.txt`) drawn as vector paths on one shared scale, so
-their strokes match; the Windows key uses the four-pane Windows logo. Never set key
-symbols as Unicode text.
+Arrow keycaps use bold [Phosphor](https://phosphoricons.com) arrows (MIT,
+`Assets/Icons/Phosphor-LICENSE.txt`) and the Windows key uses the four-pane Windows
+logo, both drawn as vector paths on one shared scale. Never set key symbols as Unicode
+text.
 
 **The Crossbar Rule.** The swash marks the selected tab and nothing else. It is
 filled, not stroked, and never becomes a generic underline.
@@ -364,11 +364,13 @@ GPU model doesn't load, the row names it in amber with no action. The CPU model'
 idle release row shows only while the CPU model is served.
 
 Shortcuts are drawn as keycaps, one per key, wherever they appear: the
-push-to-talk field, the footer, and the empty history line. Each cap is twice the
-label size tall and shows, left to right, a vector symbol in ink where the key has one
-(Ctrl, Shift, Alt, Win, Enter, Tab, Backspace, Caps Lock, arrows), "Left" or "Right"
-in muted for sided modifiers, and the key's name in ink. Arrow keys show only their
-arrow.
+push-to-talk field, the footer, and the empty history line. They follow the Windows
+convention (Ctrl+Alt+Del, as Microsoft's style guide, VS Code, and PowerToys write it):
+keys are named in text and a muted plus joins the caps of a combination. The plus
+trails its key, so a wrapped line ends on it. Each cap is twice the label size tall and
+shows "Left" or "Right" in muted for sided modifiers, then the key's name in ink. Only
+the Windows key (its four-pane logo, before the name) and the arrows (the arrow alone)
+draw a symbol; Mac modifier symbols are not used.
 
 The push-to-talk field is a transparent button holding the saved keycaps, warming
 on hover. Selecting it outlines it in cream while it listens, records
