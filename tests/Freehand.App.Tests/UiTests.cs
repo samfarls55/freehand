@@ -223,7 +223,7 @@ public sealed class MainWindowTests
     }
 
     [AvaloniaFact]
-    public void Shortcut_keycaps_show_a_symbol_the_name_and_the_side()
+    public void Shortcut_keycaps_are_joined_by_plus_signs()
     {
         using var data = new UiData(); data.Seed();
         data.Settings.Update(data.Settings.Data with { PushToTalkKeys = [0xA2, 0x5B, 0x20] });
@@ -232,10 +232,59 @@ public sealed class MainWindowTests
         {
             window.ShowSection("Settings"); window.UpdateLayout();
             var footer = window.GetVisualDescendants().OfType<KeyLegend>().First(k => k.Shortcut == "Left Ctrl + Left Win + Space");
-            footer.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text)
-                .ShouldBe(["⌃", "Ctrl", "L", "⊞", "Win", "L", "␣", "Space"]);
-            new KeyLegend("Up").GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text).ShouldBe(["↑"]);
+            footer.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ShouldBe(["Left", "Ctrl", "+", "Left", "Win", "+", "Space"]);
+            footer.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Count().ShouldBe(1);
+            var up = new KeyLegend("Up");
+            up.GetLogicalDescendants().OfType<TextBlock>().ShouldBeEmpty();
+            up.GetLogicalDescendants().OfType<Avalonia.Controls.Shapes.Path>().Count().ShouldBe(1);
             UiCapture.Save(window, "keycaps-settings-880.png");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void Switch_knob_travels_the_full_track_when_clicked()
+    {
+        using var data = new UiData(); data.Seed();
+        var window = data.Window(); window.Show();
+        try
+        {
+            window.ShowSection("Settings"); window.UpdateLayout();
+            var toggle = window.GetVisualDescendants().OfType<ToggleSwitch>().First(t => t.IsChecked == false);
+            var track = toggle.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "OuterBorder");
+            var knob = toggle.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>().Single(e => e.Name == "SwitchKnobOn");
+            track.Bounds.Size.ShouldBe(new Size(Tokens.Size.SwitchWidth, Tokens.Size.SwitchHeight));
+            var center = track.TranslatePoint(new Point(track.Bounds.Width / 2, track.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(center, MouseButton.Left); window.MouseUp(center, MouseButton.Left);
+            toggle.IsChecked.ShouldBe(true);
+            var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(500);
+            while (DateTime.UtcNow < deadline) { Thread.Sleep(16); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
+            window.UpdateLayout();
+            var right = knob.TranslatePoint(new Point(knob.Bounds.Width, 0), track)!.Value.X;
+            right.ShouldBe(Tokens.Size.SwitchWidth - (Tokens.Size.SwitchHeight - Tokens.Size.SwitchKnob) / 2, 0.5);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void Row_hover_fades_in_the_wash_without_passing_through_a_lighter_color()
+    {
+        using var data = new UiData(); data.Seed();
+        var window = data.Window(); window.Show();
+        try
+        {
+            window.ShowSection("History"); window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            var row = window.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("entry"));
+            window.MouseMove(row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), window)!.Value);
+            var wash = Tokens.Colors.Wash;
+            var deadline = DateTime.UtcNow + Tokens.Motion.Quick * 2;
+            while (DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(8); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs();
+                var color = row.Background.ShouldBeAssignableTo<ISolidColorBrush>()!.Color;
+                (color.R, color.G, color.B).ShouldBe((wash.R, wash.G, wash.B));
+            }
+            ((ISolidColorBrush)row.Background!).Color.ShouldBe(wash);
         }
         finally { window.Close(); }
     }

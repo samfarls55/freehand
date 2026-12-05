@@ -1,6 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Animation;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
 
@@ -30,11 +33,11 @@ internal sealed class CompactTheme : Styles
         foreach (var suffix in new[] { "", "PointerOver", "Pressed" })
         {
             Resources["ToggleSwitchFillOn" + suffix] = Tokens.Brushes.Accent;
-            Resources["ToggleSwitchStrokeOn" + suffix] = Tokens.Brushes.Accent;
+            Resources["ToggleSwitchStrokeOn" + suffix] = Avalonia.Media.Brushes.Transparent;
             Resources["ToggleSwitchKnobFillOn" + suffix] = Tokens.Brushes.Chassis;
-            Resources["ToggleSwitchFillOff" + suffix] = Avalonia.Media.Brushes.Transparent;
-            Resources["ToggleSwitchStrokeOff" + suffix] = Tokens.Brushes.Muted;
-            Resources["ToggleSwitchKnobFillOff" + suffix] = Tokens.Brushes.Muted;
+            Resources["ToggleSwitchFillOff" + suffix] = Tokens.Brushes.Seam;
+            Resources["ToggleSwitchStrokeOff" + suffix] = Avalonia.Media.Brushes.Transparent;
+            Resources["ToggleSwitchKnobFillOff" + suffix] = suffix == "" ? Tokens.Brushes.Muted : Tokens.Brushes.Ink;
         }
         foreach (var suffix in new[] { "", "PointerOver", "Pressed", "Disabled" })
         {
@@ -80,6 +83,7 @@ internal sealed class CompactTheme : Styles
         {
             new Setter(TemplatedControl.PaddingProperty, new Thickness(0)),
         } });
+        AddSwitchGeometry();
         Add(new Style(s => s.OfType<Button>().Class(":disabled")) { Setters =
         {
             new Setter(Visual.OpacityProperty, Tokens.Material.DisabledOpacity),
@@ -87,7 +91,7 @@ internal sealed class CompactTheme : Styles
         // List rows warm up under the pointer and reveal their actions; keyboard focus reveals them too.
         Add(new Style(s => s.OfType<Border>().Class("entry")) { Setters =
         {
-            new Setter(Border.BackgroundProperty, Avalonia.Media.Brushes.Transparent),
+            new Setter(Border.BackgroundProperty, Tokens.Brushes.WashClear),
         } });
         Add(new Style(s => s.Class("reveal")) { Setters =
         {
@@ -105,6 +109,48 @@ internal sealed class CompactTheme : Styles
         {
             new Setter(Visual.OpacityProperty, 1d),
         } });
+    }
+
+    /// <summary>
+    /// A filled 44 by 24 track with an 18-DIP knob. The Fluent template's parts keep its drag and
+    /// knob logic: the knob travels the width of PART_SwitchKnob, and the track colors crossfade
+    /// while it slides. The template sets these sizes itself, so only a state selector outranks them.
+    /// </summary>
+    private void AddSwitchGeometry()
+    {
+        const double inset = (Tokens.Size.SwitchHeight - Tokens.Size.SwitchKnob) / 2;
+        Transitions Fade() => [new DoubleTransition { Property = Visual.OpacityProperty, Duration = Tokens.Motion.Quick }];
+        foreach (var state in new[] { ":checked", ":unchecked" })
+        {
+            Selector Part(Selector? s) => s.OfType<ToggleSwitch>().Class(state).Template();
+            foreach (var name in new[] { "OuterBorder", "SwitchKnobBounds" })
+                Add(new Style(s => Part(s).OfType<Border>().Name(name)) { Setters =
+                {
+                    new Setter(Layoutable.WidthProperty, Tokens.Size.SwitchWidth),
+                    new Setter(Layoutable.HeightProperty, Tokens.Size.SwitchHeight),
+                    new Setter(Border.CornerRadiusProperty, new CornerRadius(Tokens.Size.SwitchHeight / 2)),
+                    new Setter(Border.BorderThicknessProperty, new Thickness(0)),
+                    new Setter(Animatable.TransitionsProperty, Fade()),
+                } });
+            Add(new Style(s => Part(s).OfType<Canvas>().Name("PART_SwitchKnob")) { Setters =
+            {
+                new Setter(Layoutable.WidthProperty, Tokens.Size.SwitchWidth - Tokens.Size.SwitchHeight),
+                new Setter(Layoutable.HeightProperty, Tokens.Size.SwitchHeight),
+            } });
+            Add(new Style(s => Part(s).OfType<Grid>().Name("PART_MovingKnobs")) { Setters =
+            {
+                new Setter(Layoutable.WidthProperty, Tokens.Size.SwitchHeight),
+                new Setter(Layoutable.HeightProperty, Tokens.Size.SwitchHeight),
+            } });
+            foreach (var name in new[] { "SwitchKnobOn", "SwitchKnobOff" })
+                Add(new Style(s => Part(s).OfType<Ellipse>().Name(name)) { Setters =
+                {
+                    new Setter(Layoutable.WidthProperty, Tokens.Size.SwitchKnob),
+                    new Setter(Layoutable.HeightProperty, Tokens.Size.SwitchKnob),
+                    new Setter(Layoutable.MarginProperty, new Thickness(inset)),
+                    new Setter(Animatable.TransitionsProperty, Fade()),
+                } });
+        }
     }
 
     internal static void SetButtonResources(IResourceDictionary resources, IBrush background, IBrush foreground)

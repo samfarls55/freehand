@@ -105,10 +105,23 @@ components:
     width: "46px"
   keycap:
     backgroundColor: "{colors.panel}"
-    textColor: "{colors.muted}"
+    textColor: "{colors.ink}"
     typography: "{typography.label}"
     rounded: "8px"
-    padding: "2px 8px"
+    padding: "0 8px"
+    height: "26px"
+  toggle-on:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.chassis}"
+    rounded: "12px"
+    width: "44px"
+    height: "24px"
+  toggle-off:
+    backgroundColor: "{colors.seam}"
+    textColor: "{colors.muted}"
+    rounded: "12px"
+    width: "44px"
+    height: "24px"
   record-pill:
     backgroundColor: "{colors.panel}"
     textColor: "{colors.ink}"
@@ -212,9 +225,9 @@ The palette is the logo's: warm black, a slightly raised warm panel, and cream.
 | wash | Hovered history and dictionary rows, one half-step above chassis |
 | panel | Search and text fields, ordinary buttons, the Record pill, keycaps, settings groups, and feedback |
 | cap | Ordinary and quiet button hover, pressed, and disabled fills; field hover |
-| seam | One-DIP header and row dividers, field borders, the keycap outline, and the indicator outline |
+| seam | One-DIP header and row dividers, field borders, the keycap outline, the indicator outline, and the toggle track when off |
 | ink | Main text, the selected tab, transcripts, and recording-level bars |
-| muted | Timestamps, inactive tabs, quiet actions, placeholders, group headings, toggles when off, and the unlit lamp |
+| muted | Timestamps, inactive tabs, quiet actions, placeholders, group headings, the toggle knob when off, a keycap's Left or Right, and the unlit lamp |
 | accent | Primary pills, selected segments, toggle fills, focus borders, carets, text selection, the tab swash, and processing dots |
 | accent-ink | Text on cream fills and selected text |
 | record | Active recording lamp, the main-window recording label, and the live Record outline and 12% tint |
@@ -295,6 +308,10 @@ The f mark is a shipping raster, `Assets/brand-mark.png`, derived from
 tab swash is authored vector geometry taken from the f's crossbar: a filled cream
 stroke 46 DIPs wide that tapers at the left and ends in a rounded terminal at the
 right. Search, overflow, and the recording-level bars are also vector geometry.
+Arrow keycaps use bold [Phosphor](https://phosphoricons.com) arrows (MIT,
+`Assets/Icons/Phosphor-LICENSE.txt`) and the Windows key uses the four-pane Windows
+logo, both drawn as vector paths on one shared scale. Never set key symbols as Unicode
+text.
 
 **The Crossbar Rule.** The swash marks the selected tab and nothing else. It is
 filled, not stroked, and never becomes a generic underline.
@@ -311,8 +328,10 @@ primary and Discard and quit is quiet.
 
 TextBox controls have panel fills, seam borders, muted placeholders, a cap fill
 and muted border on hover, and cream focus borders and carets. Selected text is
-cream with warm black text. Toggles are cream with a warm black knob when on and
-an outlined muted track when off. Fluent controls provide input, toggle, combo
+cream with warm black text. Toggles are a filled 44 by 24 track with an 18-DIP knob
+inset 3 DIPs: a cream track with a warm black knob when on, a seam track with a muted
+knob when off. The off knob turns ink on hover. The knob slides over 200 ms while the
+track and knob colors crossfade over 140 ms. Fluent controls provide input, toggle, combo
 box, numeric input, expander, menu, and keyboard behavior. Keep icon buttons and
 unlabeled toggles named for accessibility.
 
@@ -345,10 +364,13 @@ GPU model doesn't load, the row names it in amber with no action. The CPU model'
 idle release row shows only while the CPU model is served.
 
 Shortcuts are drawn as keycaps, one per key, wherever they appear: the
-push-to-talk field, the footer, and the empty history line. Each cap shows a
-symbol in ink (⌃ Ctrl, ⇧ Shift, ⌥ Alt, ⊞ Win, ␣ Space, ↵ Enter, ⇥ Tab, ⌫, ⎋, ⇪,
-arrows), the key's name in muted, and a small L or R legend for sided modifiers.
-Letters and other single characters are ink. Arrow keys show only their arrow.
+push-to-talk field, the footer, and the empty history line. They follow the Windows
+convention (Ctrl+Alt+Del, as Microsoft's style guide, VS Code, and PowerToys write it):
+keys are named in text and a muted plus joins the caps of a combination. The plus
+trails its key, so a wrapped line ends on it. Each cap is twice the label size tall and
+shows "Left" or "Right" in muted for sided modifiers, then the key's name in ink. Only
+the Windows key (its four-pane logo, before the name) and the arrows (the arrow alone)
+draw a symbol; Mac modifier symbols are not used.
 
 The push-to-talk field is a transparent button holding the saved keycaps, warming
 on hover. Selecting it outlines it in cream while it listens, records
@@ -386,7 +408,8 @@ Motion marks a change of place, never decoration. Selecting a tab draws its
 swash left to right over 320 ms with a cubic ease-out, like the pen stroke it
 came from, while the previous swash fades. A newly shown section settles in over
 220 ms, rising 6 DIPs from transparent. Row hover washes and action reveals take
-140 ms. Status timers keep their existing cadence.
+140 ms. A row at rest holds the wash at zero alpha, so the hover only fades in and never
+passes through a lighter color. Status timers keep their existing cadence.
 
 ## Do's and Don'ts
 

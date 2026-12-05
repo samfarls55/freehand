@@ -38,6 +38,8 @@ internal static class Tokens
         public static SolidColorBrush Record { get; } = new(Colors.Record);
         public static SolidColorBrush Attention { get; } = new(Colors.MeterAmber);
         public static SolidColorBrush Wash { get; } = new(Colors.Wash);
+        /// <summary>The wash at zero alpha, so a row's hover transition only fades in and never passes through transparent white.</summary>
+        public static SolidColorBrush WashClear { get; } = new(Color.FromArgb(0, Colors.Wash.R, Colors.Wash.G, Colors.Wash.B));
         public static SolidColorBrush RecordTint { get; } = new(Colors.Record, 0.12);
         public static SolidColorBrush AttentionTint { get; } = new(Colors.MeterAmber, 0.07);
     }
@@ -118,6 +120,9 @@ internal static class Tokens
         public const double StatusAttentionWidth = 288;
         public const double TranscriptHeight = 100;
         public const double QuitDialogWidth = 440;
+        public const double SwitchWidth = 44;
+        public const double SwitchHeight = 24;
+        public const double SwitchKnob = 18;
     }
 
     internal static class Motion
