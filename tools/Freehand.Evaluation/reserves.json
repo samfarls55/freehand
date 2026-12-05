@@ -1,0 +1,7 @@
+{
+  "DeliveryReserveMilliseconds": 65,
+  "InterfaceAllowanceBytes": 345000000,
+  "Measured": "2026-12-04",
+  "Build": "lean-dictation working tree at e085b3b (app 1.0.0+e085b3b-dirty), merged as ac6fca2; Parakeet TDT 110M on the CPU",
+  "Source": "Five desktop delivery benchmark runs (--desktop-delivery-benchmark) on Sam's laptop, 2026-12-03 and 2026-12-04: two on f31a8dc-dirty, three on e085b3b-dirty, all with clipboard paste delivery. Delivery reserve: the largest per-trial paste cost (release to full input minus release to transcript) in any warm, cold or long trial of any run, 64.3 ms (third run, first cold paste), rounded up. Typical warm pastes cost 6 to 10 ms and the slowest warm paste 18.8 ms. The fourth run's warm arrays are misaligned and were left out. Interface allowance: the largest desktop process peak working set in any run, 344,666,112 bytes (third run), rounded up. It replaces the benchmark's own process, which the desktop process contains. Runs that failed their own gates still count, since their failures (RAM over the old 650 MB limit, focus changes) do not make these measurements wrong. Recalibrate both with one desktop delivery benchmark run when delivery or the desktop interface changes."
+}

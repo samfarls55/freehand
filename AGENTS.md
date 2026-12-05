@@ -52,9 +52,9 @@ amber indicates attention. Keep dictation in the tray and preserve native Window
 ## Verify the affected behavior
 
 Use `dotnet build Freehand.sln -c Release --no-incremental -warnaserror` for compiler and
-analyzer validation. Run the existing tests after behavior changes. For speech, cleanup, and
-formatting changes, run the headless benchmark `pwsh -File ./scripts/benchmark.ps1` and report
-its accuracy. It replays the own-voice test set and opens no window. Use the published
+analyzer validation. Run the existing tests after behavior changes. For speech, cleanup,
+formatting, and performance changes, run the headless benchmark `pwsh -File ./scripts/benchmark.ps1`
+and report its accuracy, latency, and memory gates. It replays the own-voice test set and opens no window. Use the published
 executable's `--selftest` for packaging checks and `--performance-check OUTPUT` for speech
 performance. These checks and `verify.ps1` are headless; verify with them. Never open a
 development preview (`dev.ps1`, `dev-accuracy.ps1`) or run the desktop delivery benchmark on

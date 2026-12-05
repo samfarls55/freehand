@@ -1,6 +1,7 @@
 #Requires -Version 7.0
 # Headless benchmark. Replays the own-voice test set through the real dictation engine and this
-# build's speech worker, then scores it with the frozen scorer. Nothing appears on screen.
+# build's speech worker, then scores it with the frozen scorer and gates latency and memory on a
+# replay at recording speed. Nothing appears on screen. -Full replays every clip at recording speed.
 param(
     [ValidateSet('tuning', 'held-out', 'all')][string]$Split = 'tuning',
     [string]$TestSet,
@@ -8,6 +9,7 @@ param(
     [string]$ModelSource,
     [string]$Dotnet,
     [switch]$IncludeText,
+    [switch]$Full,
     [string]$Compare
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -51,6 +53,7 @@ $arguments = @((Join-Path $evaluation 'bin/Release/net10.0/Freehand.Evaluation.d
     '--output', (Join-Path $projectRoot 'artifacts/benchmark'), '--split', $Split)
 if ($TestSet) { $arguments += @('--test-set', (Resolve-Path -LiteralPath $TestSet).Path) }
 if ($IncludeText) { $arguments += '--include-text' }
+if ($Full) { $arguments += '--full' }
 if ($Compare) { $arguments += @('--compare', (Resolve-Path -LiteralPath $Compare).Path) }
 # The app build is framework-dependent. Its worker runs on the same .NET as the SDK.
 $env:DOTNET_ROOT = Split-Path -Parent $dotnetPath
