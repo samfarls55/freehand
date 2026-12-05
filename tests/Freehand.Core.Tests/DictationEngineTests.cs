@@ -166,6 +166,39 @@ public sealed class DictationEngineTests
     }
 
     [Fact]
+    public async Task Digital_silence_after_speech_never_reaches_the_speech_model()
+    {
+        // A model that writes a word for any audio it is given, as the GPU model does on silence.
+        var hotkey = new FakeHotkeySource();
+        var injector = new RecordingTextInjector();
+        var transcriber = new FakeTranscriber("hello", "phantom");
+        var samples = new float[12 * AudioChunk.SampleRate];
+        Array.Copy(Tone(2), samples, 2 * AudioChunk.SampleRate);
+        var capture = new FakeAudioCapture(samples);
+        await using var engine = new DictationEngine(capture, hotkey, transcriber, injector,
+            () => [], new FakeClock(), options: new DictationOptions { MaxSegmentSeconds = 4 });
+
+        var captured = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        engine.Changed += (_, _) => { if (engine.Level > 0) captured.TrySetResult(); };
+        hotkey.Press();
+        // Release only after the whole recording, silence included, has been captured.
+        await captured.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await LifecycleTests.WaitUntilAsync(() => !capture.IsCapturing);
+        hotkey.Release();
+        await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
+
+        injector.Injected.ShouldBe(["Hello "]);
+        transcriber.SegmentLengths.ShouldHaveSingleItem();
+    }
+
+    private static float[] Tone(double seconds)
+    {
+        var samples = new float[(int)(seconds * AudioChunk.SampleRate)];
+        for (var i = 0; i < samples.Length; i++) samples[i] = 0.5f * MathF.Sin(2 * MathF.PI * 440 * i / AudioChunk.SampleRate);
+        return samples;
+    }
+
+    [Fact]
     public async Task Release_without_press_is_ignored()
     {
         var hotkey = new FakeHotkeySource();

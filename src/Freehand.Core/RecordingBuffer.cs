@@ -2,17 +2,23 @@ using Freehand.Abstractions;
 
 namespace Freehand.Core;
 
-/// <summary>Retains one recording as owned segments, ready for decoding as capture continues.</summary>
+/// <summary>
+/// Retains one recording as owned segments, ready for decoding as capture continues. A digitally
+/// silent segment is dropped: there is nothing in it to hear, and the GPU model writes a word for it.
+/// </summary>
 internal sealed class RecordingBuffer(int maxSegmentSeconds, Action<ReadOnlyMemory<float>> segmentReady)
 {
     private readonly List<ReadOnlyMemory<float>> _pending = [];
     private readonly List<ReadOnlyMemory<float>> _segments = [];
     private int _pendingSamples;
     private double _energy;
+    // Energy of the samples not yet segmented, kept while capturing so release adds no pass over the tail.
+    private double _pendingEnergy;
+    private const double SilentRms = 0.00001;
     private readonly int _segmentSamples = maxSegmentSeconds * AudioChunk.SampleRate;
 
     internal int Count { get; private set; }
-    internal bool IsSilent => Count == 0 || Math.Sqrt(_energy / Count) < 0.00001;
+    internal bool IsSilent => Count == 0 || Math.Sqrt(_energy / Count) < SilentRms;
     internal IReadOnlyList<ReadOnlyMemory<float>> Segments => _segments;
 
     internal void Append(ReadOnlyMemory<float> samples)
@@ -22,25 +28,34 @@ internal sealed class RecordingBuffer(int maxSegmentSeconds, Action<ReadOnlyMemo
         _pending.Add(samples);
         Count += samples.Length;
         _pendingSamples += samples.Length;
-        foreach (var sample in samples.Span) _energy += (double)sample * sample;
+        double added = 0;
+        foreach (var sample in samples.Span) added += (double)sample * sample;
+        _energy += added; _pendingEnergy += added;
         while (_pendingSamples > _segmentSamples)
         {
             var window = CopyPending(_segmentSamples);
             var cut = AudioSegmenter.FindQuietestPoint(window,
                 _segmentSamples - AudioSegmenter.SilenceSearchSeconds * AudioChunk.SampleRate, _segmentSamples);
-            Emit(window.AsMemory(0, cut));
+            double energy = 0;
+            foreach (var sample in window.AsSpan(0, cut)) energy += (double)sample * sample;
+            _pendingEnergy = Math.Max(0, _pendingEnergy - energy);
+            Emit(window.AsMemory(0, cut), energy);
             Consume(cut);
         }
     }
 
     internal void Complete()
     {
-        if (_pendingSamples > 0) Emit(CopyPending(_pendingSamples));
+        if (_pendingSamples > 0) Emit(CopyPending(_pendingSamples), _pendingEnergy);
         _pending.Clear();
         _pendingSamples = 0;
     }
 
-    private void Emit(ReadOnlyMemory<float> segment) { _segments.Add(segment); segmentReady(segment); }
+    private void Emit(ReadOnlyMemory<float> segment, double energy)
+    {
+        if (Math.Sqrt(energy / segment.Length) < SilentRms) return;
+        _segments.Add(segment); segmentReady(segment);
+    }
 
     private float[] CopyPending(int count)
     {
