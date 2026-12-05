@@ -13,10 +13,9 @@ internal sealed record RunConditions(string? Build, SpeechModel Model, string Gp
     private const string Battery = "battery";
 
     /// <summary>Reads this machine's conditions. Call it before the benchmark starts its own speech worker.</summary>
-    internal static RunConditions Read(string app)
+    internal static RunConditions Read(string app, ModelManifest manifest, int maxSegmentSeconds)
     {
-        var model = new SpeechModel(ModelResolver.DisplayName, ModelResolver.Version, ModelResolver.UsesAcceleratedModel ? "accuracy-vulkan" : "cpu",
-            ModelResolver.PreferredMaxSegmentSeconds, ModelResolver.DecoderContext);
+        var model = new SpeechModel(manifest.Name, manifest.Version, manifest.Runtime, maxSegmentSeconds, manifest.DecoderContext);
         var others = Process.GetProcesses().Where(process => process.Id != Environment.ProcessId
             && process.ProcessName.StartsWith("Freehand", StringComparison.OrdinalIgnoreCase)).ToArray();
         foreach (var process in others) process.Dispose();

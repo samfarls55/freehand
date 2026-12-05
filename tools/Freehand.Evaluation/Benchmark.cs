@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Freehand.Abstractions;
 using Freehand.Core;
+using Freehand.Dictionary;
 using Freehand.Speech;
 
 namespace Freehand.Evaluation;
@@ -23,6 +24,10 @@ internal sealed record BenchmarkOptions(string TestSet, string Output)
     public bool FullLatency { get; init; }
     public bool RecordingSpeed { get; init; } = true;
     public bool GpuModel { get; init; }
+    /// <summary>The longest segment the engine sends to the speech model while recording continues.</summary>
+    public int MaxSegmentSeconds { get; init; } = AudioSegmenter.MaxSegmentSeconds;
+    /// <summary>A dictionary file whose terms bias recognition and whose corrections apply, as in the app. None by default.</summary>
+    public string? Dictionary { get; init; }
     public IMemoryProbe Memory { get; init; } = new ProcessMemoryProbe(() => null, gpu: null);
     public RunConditions? Conditions { get; init; }
     /// <summary>An earlier benchmark report to compare this run with.</summary>
@@ -52,7 +57,8 @@ internal static class Benchmark
 
     internal static async Task<int> MainAsync(string[] args)
     {
-        string? app = null, model = null, python = null, output = null, baseline = null;
+        string? app = null, model = null, python = null, output = null, baseline = null, manifestPath = null, dictionary = null;
+        int? maxSegmentSeconds = null;
         var testSet = DefaultTestSet;
         var split = Split.Tuning;
         var includeText = false;
@@ -64,6 +70,9 @@ internal static class Benchmark
             {
                 case "--app": app = Path.GetFullPath(args[++index]); break;
                 case "--model": model = Path.GetFullPath(args[++index]); break;
+                case "--model-manifest": manifestPath = Path.GetFullPath(args[++index]); break;
+                case "--max-segment-seconds": maxSegmentSeconds = int.Parse(args[++index], CultureInfo.InvariantCulture); break;
+                case "--dictionary": dictionary = Path.GetFullPath(args[++index]); break;
                 case "--python": python = args[++index]; break;
                 case "--output": output = Path.GetFullPath(args[++index]); break;
                 case "--test-set": testSet = Path.GetFullPath(args[++index]); break;
@@ -77,17 +86,20 @@ internal static class Benchmark
         }
         if (app is null || model is null || python is null || output is null)
         {
-            Console.Error.WriteLine("Usage: Freehand.Evaluation benchmark --app APP --model MODEL --python PYTHON --output DIR [--test-set DIR] [--split tuning|held-out|all] [--include-text] [--full] [--completion-timeout-seconds N] [--compare EARLIER-REPORT]");
+            Console.Error.WriteLine("Usage: Freehand.Evaluation benchmark --app APP --model MODEL --python PYTHON --output DIR [--model-manifest FILE] [--max-segment-seconds N] [--dictionary FILE] [--test-set DIR] [--split tuning|held-out|all] [--include-text] [--full] [--completion-timeout-seconds N] [--compare EARLIER-REPORT]");
             return 2;
         }
         if (timeoutSeconds is < 1 or > 300) throw new ArgumentException("Completion timeout must be 1-300 seconds.");
         if (!File.Exists(app)) throw new FileNotFoundException("Worker executable missing", app);
-        var conditions = RunConditions.Read(app);
+        var manifest = manifestPath is null ? ModelResolver.Selected : ModelManifest.Read(manifestPath);
+        var segmentSeconds = maxSegmentSeconds ?? manifest.PreferredMaxSegmentSeconds;
+        if (segmentSeconds is < 1 or > AudioSegmenter.SegmentCeilingSeconds) throw new ArgumentException("Maximum segment length must be 1-60 seconds.");
+        var conditions = RunConditions.Read(app, manifest, segmentSeconds);
         var run = Path.Combine(output, DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + SplitName(split));
         Directory.CreateDirectory(run);
-        using var models = new ModelResolver(model, cacheDirectory: Path.Combine(run, "verification"));
+        using var models = new ModelResolver(model, cacheDirectory: Path.Combine(run, "verification"), manifest: manifest);
         var launcher = new ExecutableLauncher(app, Path.Combine(run, "worker-profile"), portableWorker: false);
-        await using var speech = new SpeechWorkerClient(launcher, models, new WorkerOptions { PrepareWhileActive = ModelResolver.UsesAcceleratedModel });
+        await using var speech = new SpeechWorkerClient(launcher, models, new WorkerOptions { Model = manifest, PrepareWhileActive = manifest.UsesGpu });
         speech.SetIdleTimeout(Timeout.InfiniteTimeSpan);
         using var gpu = Performance.CreateGpuMemoryReader(Path.GetDirectoryName(app)!);
         var scorer = new FrozenScorer(python, Path.Combine(AppContext.BaseDirectory, "score_reports.py"), run, includeText);
@@ -97,7 +109,9 @@ internal static class Benchmark
             Speech = new SpeechBuild(app, Sha256(app), model), Conditions = conditions, Baseline = baseline,
             Reserves = Reserves.Load(Path.Combine(AppContext.BaseDirectory, "reserves.json")),
             FullLatency = full,
-            GpuModel = ModelResolver.UsesAcceleratedModel,
+            GpuModel = manifest.UsesGpu,
+            MaxSegmentSeconds = segmentSeconds,
+            Dictionary = dictionary,
             Memory = new ProcessMemoryProbe(() => speech.WorkerId, gpu),
         };
         return (await RunAsync(options, speech, scorer, Console.Out).ConfigureAwait(false)).ExitCode;
@@ -127,24 +141,36 @@ internal static class Benchmark
             return new BenchmarkOutcome(2, null);
         }
         Directory.CreateDirectory(options.Output);
+        List<DictionaryEntry> dictionary = options.Dictionary is null ? [] : DictionaryFile.Parse(await File.ReadAllTextAsync(options.Dictionary, cancellationToken).ConfigureAwait(false));
 
         await using var memory = new MemorySampler(options.Memory);
         var loadStarted = Stopwatch.GetTimestamp();
-        if (!await speech.LoadAsync(cancellationToken).ConfigureAwait(false)) throw new IOException("The speech model did not load.");
+        string? loadFailure;
+        try { loadFailure = await speech.LoadAsync(cancellationToken).ConfigureAwait(false) ? null : "the model files are missing or damaged."; }
+        catch (Exception e) when (e is IOException or InvalidDataException or TimeoutException) { loadFailure = e.Message; }
+        if (loadFailure is not null)
+        {
+            await console.WriteLineAsync("The speech model did not load: " + loadFailure).ConfigureAwait(false);
+            return new BenchmarkOutcome(1, null);
+        }
         var initialLoadMilliseconds = Stopwatch.GetElapsedTime(loadStarted).TotalMilliseconds;
 
         var failures = new List<string>();
-        var accuracy = await AccuracyAsync(clips, speech, scorer, options, failures, cancellationToken).ConfigureAwait(false);
+        var accuracy = await AccuracyAsync(clips, speech, scorer, options, dictionary, failures, cancellationToken).ConfigureAwait(false);
         var (latency, latencyTrials) = await Performance.LatencyAsync(
-            clips.Zip(accuracy.Clips, (clip, result) => (clip, result.AudioSeconds)).ToArray(), speech, options, failures).ConfigureAwait(false);
+            clips.Zip(accuracy.Clips, (clip, result) => (clip, result.AudioSeconds)).ToArray(), speech, options, dictionary, failures).ConfigureAwait(false);
         var performance = new PerformancePhase(options.RecordingSpeed ? "recording-speed replay" : "accelerated replay", options.FullLatency,
             options.Reserves, latency, await memory.StopAsync(options.GpuModel, options.Reserves.InterfaceAllowanceBytes).ConfigureAwait(false), latencyTrials);
         Gate[] gates = [new("accuracy", ">=", AccuracyTarget, accuracy.Overall.Final.Accuracy, accuracy.Overall.Passed), .. Performance.Gates(performance)];
         gates = options.Conditions?.Count(gates) ?? gates;
         var passed = failures.Count == 0 && RunConditions.Passed(gates);
         var report = new BenchmarkReport(DateTimeOffset.UtcNow, SplitName(options.Split), options.TestSet,
-            manifestFiles, options.Speech, initialLoadMilliseconds,
-            accuracy, gates, failures.ToArray(), passed) { Conditions = options.Conditions, Performance = performance };
+            manifestFiles, options.Speech, options.MaxSegmentSeconds, initialLoadMilliseconds,
+            accuracy, gates, failures.ToArray(), passed)
+        {
+            Conditions = options.Conditions, Performance = performance,
+            Dictionary = options.Dictionary is null ? null : new DictionaryUsed(options.Dictionary, Sha256(options.Dictionary), dictionary.Count),
+        };
         if (earlier is not null)
             report = report with { Comparison = Comparison.Of(options.Baseline!, earlier.RootElement,
                 JsonSerializer.SerializeToElement(report, EvaluationJsonContext.Default.BenchmarkReport)) };
@@ -155,13 +181,13 @@ internal static class Benchmark
     }
 
     private static async Task<AccuracyPhase> AccuracyAsync(Clip[] clips, ISpeechSession speech, IContentScorer scorer,
-        BenchmarkOptions options, List<string> failures, CancellationToken cancellationToken)
+        BenchmarkOptions options, IReadOnlyList<DictionaryEntry> dictionary, List<string> failures, CancellationToken cancellationToken)
     {
         var replays = new List<(Clip Clip, double AudioSeconds, Replay Replay)>();
         foreach (var clip in clips)
         {
             var samples = Program.ReadWave(clip.AudioPath);
-            var replay = await ReplayAsync(samples, speech, realtime: false, options.CompletionTimeout).ConfigureAwait(false);
+            var replay = await ReplayAsync(samples, speech, realtime: false, options, dictionary).ConfigureAwait(false);
             if (replay.Failure is not null) failures.Add(clip.Id + ": " + replay.Failure);
             if (IsSilence(clip) && replay.Final.Length > 0) failures.Add(clip.Id + ": silence produced text");
             replays.Add((clip, samples.Length / 16000d, replay));
@@ -193,20 +219,21 @@ internal static class Benchmark
     internal sealed record Replay(string Raw, string Final, int Deliveries, double? CompleteMilliseconds, string? Failure);
 
     /// <summary>Replays one recording through a fresh engine: scripted key press, replayed capture, key release, counted delivery.</summary>
-    internal static async Task<Replay> ReplayAsync(float[] samples, ISpeechSession speech, bool realtime, TimeSpan timeout)
+    internal static async Task<Replay> ReplayAsync(float[] samples, ISpeechSession speech, bool realtime, BenchmarkOptions options,
+        IReadOnlyList<DictionaryEntry> dictionary)
     {
         var observed = new ObservedTranscriber(speech);
         var key = new ScriptedKey();
         var capture = new ReplayCapture(samples, realtime);
         var injector = new CountingInjector();
         var completed = new TaskCompletionSource<DictationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var engine = new DictationEngine(capture, key, observed, injector, () => [],
-            options: new DictationOptions { MaxSegmentSeconds = ModelResolver.PreferredMaxSegmentSeconds });
+        await using var engine = new DictationEngine(capture, key, observed, injector, () => dictionary,
+            options: new DictationOptions { MaxSegmentSeconds = options.MaxSegmentSeconds });
         engine.Completed += (_, result) => completed.TrySetResult(result);
         key.Press();
         await capture.Ready.Task.WaitAsync(TimeSpan.FromMinutes(11)).ConfigureAwait(false);
         key.Release();
-        var (result, failure) = await Program.WaitForCompletionAsync(engine, completed.Task, timeout).ConfigureAwait(false);
+        var (result, failure) = await Program.WaitForCompletionAsync(engine, completed.Task, options.CompletionTimeout).ConfigureAwait(false);
         if (failure is null && result is not null && injector.Count != 1) failure = "wrong delivery count";
         return new Replay(string.Join(' ', observed.Pieces), result?.Text ?? string.Empty, injector.Count,
             result?.ProcessingTime.TotalMilliseconds, failure);
@@ -322,6 +349,7 @@ internal sealed class FrozenScorer(string python, string script, string director
 
 internal sealed record SpeechBuild(string Executable, string ExecutableSha256, string ModelDirectory);
 internal sealed record ManifestFile(string Path, string Sha256);
+internal sealed record DictionaryUsed(string Path, string Sha256, int Entries);
 internal sealed record Gate(string Name, string Rule, double Limit, double? Measured, bool Passed)
 {
     /// <summary>Why this result does not count toward the targets, when it does not.</summary>
@@ -339,9 +367,11 @@ internal sealed record ClipAccuracy(string Id, string Category, double AudioSeco
 internal sealed record AccuracyPhase(string Metric, JsonElement? ScorerProvenance, string ReplayMode, CategoryAccuracy Overall,
     CategoryAccuracy[] Categories, ClipAccuracy[] Clips);
 internal sealed record BenchmarkReport(DateTimeOffset At, string Split, string TestSet, ManifestFile[] Manifests, SpeechBuild? Speech,
-    double InitialLoadMilliseconds, AccuracyPhase Accuracy, Gate[] Gates, string[] Failures, bool Passed)
+    int MaxSegmentSeconds, double InitialLoadMilliseconds, AccuracyPhase Accuracy, Gate[] Gates, string[] Failures, bool Passed)
 {
     public RunConditions? Conditions { get; init; }
     public Comparison? Comparison { get; init; }
+    /// <summary>The dictionary file used, or null when the run had none.</summary>
+    public DictionaryUsed? Dictionary { get; init; }
     public required PerformancePhase Performance { get; init; }
 }

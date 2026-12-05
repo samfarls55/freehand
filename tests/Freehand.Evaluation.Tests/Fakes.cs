@@ -69,6 +69,10 @@ internal sealed class ScriptedSpeech(params string[] responses) : ISpeechSession
 {
     private int _next;
     internal TimeSpan Delay { get; init; }
+    /// <summary>Each recognized segment's length in seconds, in order.</summary>
+    internal List<double> SegmentSeconds { get; } = [];
+    /// <summary>The bias phrases offered with each segment, in order.</summary>
+    internal List<IReadOnlyList<string>> Bias { get; } = [];
     public bool IsReady => true;
     public ModelState State => ModelState.Ready;
     public event EventHandler? Changed { add { } remove { } }
@@ -80,6 +84,8 @@ internal sealed class ScriptedSpeech(params string[] responses) : ISpeechSession
     public async ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
     {
         if (Delay > TimeSpan.Zero) await Task.Delay(Delay, cancellationToken);
+        SegmentSeconds.Add(samples.Length / 16000d);
+        Bias.Add(biasPhrases);
         if (_next == responses.Length) throw new IOException("The script has no response left.");
         return responses[_next++];
     }

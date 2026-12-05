@@ -34,10 +34,11 @@ public static class SpeechWorker
                         case "load":
                         {
                             if (transcriber is not null) throw new InvalidDataException("Model already loaded");
-                            using var resolver = new ModelResolver(message.Value);
+                            var model = message.Model ?? throw new InvalidDataException("Model not named");
+                            using var resolver = new ModelResolver(message.Value, manifest: model);
                             if (!await resolver.VerifyAsync(CancellationToken.None).ConfigureAwait(false)) throw new InvalidDataException("Model verification failed");
-                            transcriber = ModelResolver.UsesAcceleratedModel
-                                ? new GgmlTranscriber(resolver.ResolvedDirectory) : new ParakeetTranscriber(resolver.ResolvedDirectory);
+                            transcriber = model.UsesGpu
+                                ? new GgmlTranscriber(resolver.ResolvedDirectory, model) : new ParakeetTranscriber(resolver.ResolvedDirectory, model.FeatureDimension);
                             if (!await transcriber.LoadAsync(CancellationToken.None).ConfigureAwait(false)) throw new InvalidDataException("Model load failed");
                             await ReplyAsync("ready").ConfigureAwait(false);
                             break;
@@ -68,10 +69,11 @@ public static class SpeechWorker
                         default: throw new InvalidDataException("Unknown request");
                     }
                 }
-                catch (Exception)
+                catch (Exception e)
                 {
                     var reason = message.Kind switch
                     {
+                        "load" when e is NoDiscreteGpuException => WorkerFailure.NoDiscreteGpu,
                         "load" => WorkerFailure.ModelLoad,
                         "transcribe" => WorkerFailure.Inference,
                         "prepare" => WorkerFailure.Preparation,

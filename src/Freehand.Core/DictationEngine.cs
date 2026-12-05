@@ -91,7 +91,7 @@ public sealed record DictationOptions
 {
     /// <summary>Initial ten-minute limit.</summary>
     public TimeSpan RecordingLimit { get; init; } = TimeSpan.FromMinutes(10);
-    /// <summary>Maximum progressive segment duration, from one to fifteen seconds.</summary>
+    /// <summary>Maximum progressive segment duration, from one to sixty seconds.</summary>
     public int MaxSegmentSeconds { get; init; } = AudioSegmenter.MaxSegmentSeconds;
 }
 /// <summary>Owns capture, one retained recording, correction and delivery.</summary>
@@ -153,7 +153,7 @@ public sealed class DictationEngine : IAsyncDisposable
         _cleanupEnabled = cleanupEnabled ?? (() => true);
         _recorded = recorded;
         ArgumentOutOfRangeException.ThrowIfLessThan(_options.MaxSegmentSeconds, 1, nameof(options));
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(_options.MaxSegmentSeconds, AudioSegmenter.MaxSegmentSeconds, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(_options.MaxSegmentSeconds, AudioSegmenter.SegmentCeilingSeconds, nameof(options));
         Subscribe(_hotkey);
     }
     /// <summary>Arms the hotkey and reports startup failure.</summary>

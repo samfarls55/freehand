@@ -33,6 +33,7 @@ public sealed class ParakeetTranscriber : ITranscriber
     private const string ModelType = "nemo_transducer";
 
     private readonly string _modelDirectory;
+    private readonly int _featureDimension;
     private ParakeetRecognizer? _recognizer;
     private ParakeetHotwords? _hotwords;
 
@@ -41,7 +42,12 @@ public sealed class ParakeetTranscriber : ITranscriber
     /// Must contain <c>encoder.int8.onnx</c>, <c>decoder.int8.onnx</c>,
     /// <c>joiner.int8.onnx</c> and <c>tokens.txt</c>.
     /// </param>
-    public ParakeetTranscriber(string modelDirectory) => _modelDirectory = modelDirectory;
+    /// <param name="featureDimension">Mel feature count of the pinned encoder.</param>
+    public ParakeetTranscriber(string modelDirectory, int featureDimension)
+    {
+        _modelDirectory = modelDirectory;
+        _featureDimension = featureDimension;
+    }
 
     /// <summary>Where the model is looked for, in order.</summary>
     /// <remarks>
@@ -85,7 +91,7 @@ public sealed class ParakeetTranscriber : ITranscriber
 
         var config = new OfflineRecognizerConfig();
         config.FeatConfig.SampleRate = AudioChunk.SampleRate;
-        config.FeatConfig.FeatureDim = ModelResolver.FeatureDimension;
+        config.FeatConfig.FeatureDim = _featureDimension;
 
         config.ModelConfig.Transducer.Encoder = Path.Combine(_modelDirectory, "encoder.int8.onnx");
         config.ModelConfig.Transducer.Decoder = Path.Combine(_modelDirectory, "decoder.int8.onnx");

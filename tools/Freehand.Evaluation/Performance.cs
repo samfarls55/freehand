@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Freehand.Abstractions;
+using Freehand.Dictionary;
 
 namespace Freehand.Evaluation;
 
@@ -57,7 +58,8 @@ internal static class Performance
     private const string OverSixty = "over 60 s";
 
     internal static async Task<(LatencyClass[] Classes, LatencyTrial[] Trials)> LatencyAsync(
-        (Clip Clip, double Seconds)[] clips, ISpeechSession speech, BenchmarkOptions options, List<string> failures)
+        (Clip Clip, double Seconds)[] clips, ISpeechSession speech, BenchmarkOptions options,
+        IReadOnlyList<DictionaryEntry> dictionary, List<string> failures)
     {
         var spoken = clips.Where(item => !string.IsNullOrWhiteSpace(item.Clip.Reference)).ToArray();
         var shortest = spoken.Where(item => item.Seconds <= Classes[0].Seconds).OrderByDescending(item => item.Seconds)
@@ -66,7 +68,7 @@ internal static class Performance
         var trials = new List<LatencyTrial>();
         foreach (var (clip, seconds) in selected)
         {
-            var replay = await Benchmark.ReplayAsync(Program.ReadWave(clip.AudioPath), speech, options.RecordingSpeed, options.CompletionTimeout).ConfigureAwait(false);
+            var replay = await Benchmark.ReplayAsync(Program.ReadWave(clip.AudioPath), speech, options.RecordingSpeed, options, dictionary).ConfigureAwait(false);
             if (replay.Failure is not null) failures.Add("latency " + clip.Id + ": " + replay.Failure);
             trials.Add(new LatencyTrial(clip.Id, ClassOf(seconds), seconds, replay.CompleteMilliseconds, replay.Failure));
         }
