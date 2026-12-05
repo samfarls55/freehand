@@ -11,6 +11,7 @@ using Avalonia.Threading;
 using Freehand.App.Controls;
 using Freehand.App.Design;
 using Freehand.Core;
+using Freehand.Core.Updates;
 
 namespace Freehand.App.Views;
 
@@ -40,6 +41,9 @@ public sealed class MainWindow : Window
     private readonly Button _copy = Panels.Button("Copy", primary: true);
     private readonly Button _copyOriginal = Panels.Button("Copy original", quiet: true);
     private readonly Border _feedback;
+    private readonly UpdateService? _updates;
+    private readonly Border _updateBanner;
+    private Version? _deferredUpdate;
     private readonly DispatcherTimer _timer;
     private DateTimeOffset? _startedAt;
     private string? _shortcutText;
@@ -50,11 +54,11 @@ public sealed class MainWindow : Window
     /// <summary>Builds an empty window for layout tests.</summary>
     public MainWindow() : this(null) { }
     /// <summary>Builds the window over the existing application services.</summary>
-    public MainWindow(Composition? composition) : this(composition, composition?.Transcripts, composition?.Dictionary, composition?.Settings) { }
+    public MainWindow(Composition? composition) : this(composition, composition?.Transcripts, composition?.Dictionary, composition?.Settings, composition?.Updates) { }
 
-    internal MainWindow(Composition? composition, TranscriptStore? transcripts, DictionaryFile? dictionary, AppSettings? settings)
+    internal MainWindow(Composition? composition, TranscriptStore? transcripts, DictionaryFile? dictionary, AppSettings? settings, UpdateService? updates = null)
     {
-        _composition = composition; _transcripts = transcripts; _dictionary = dictionary; _settings = settings;
+        _composition = composition; _transcripts = transcripts; _dictionary = dictionary; _settings = settings; _updates = updates;
         Title = "Freehand";
         Width = Tokens.Size.WindowWidth; Height = Tokens.Size.WindowHeight;
         MinWidth = Tokens.Size.MinimumWidth; MinHeight = Tokens.Size.MinimumHeight;
@@ -106,6 +110,15 @@ public sealed class MainWindow : Window
             Margin = new Thickness(Tokens.Space.Gutter, Tokens.Space.Snug, Tokens.Space.Gutter, 0),
             Child = feedbackRow,
         };
+        // An available update waits here instead of opening its own window over the user's work.
+        _updateBanner = new Border
+        {
+            IsVisible = false, Background = Tokens.Brushes.Panel,
+            CornerRadius = new CornerRadius(Tokens.Radius.Panel), Padding = new Thickness(Tokens.Space.Wide, Tokens.Space.Base, Tokens.Space.Base, Tokens.Space.Base),
+            Margin = new Thickness(Tokens.Space.Gutter, Tokens.Space.Roomy, Tokens.Space.Gutter, 0),
+            Child = updates is null ? null : new UpdateView(updates, () => { _deferredUpdate = updates.Snapshot.Package?.Version; SyncUpdate(); }),
+        };
+        if (updates is not null) updates.Changed += OnUpdatesChanged;
         Content = BuildLayout();
         ShowSection("History");
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(100) };
@@ -117,7 +130,11 @@ public sealed class MainWindow : Window
         Closing += (_, e) => { if (_composition is not null && !AllowClose) { e.Cancel = true; Hide(); } };
         SyncRecording(DictationState.Idle, 0);
         SyncStatus();
+        SyncUpdate();
     }
+
+    private void OnUpdatesChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(SyncUpdate);
+    private void SyncUpdate() => _updateBanner.IsVisible = _updates?.Snapshot.Package is { } package && package.Version != _deferredUpdate;
 
     private DockPanel BuildLayout()
     {
@@ -170,6 +187,7 @@ public sealed class MainWindow : Window
         {
             BorderBrush = Tokens.Brushes.Seam, BorderThickness = new Thickness(0, 0, 0, Tokens.Border.Hairline), Child = header,
         }, Dock.Top));
+        root.Children.Add(Panels.Docked(_updateBanner, Dock.Top));
         root.Children.Add(Panels.Docked(footer, Dock.Bottom));
         root.Children.Add(Panels.Docked(_feedback, Dock.Bottom));
         _sectionHost.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -313,5 +331,10 @@ public sealed class MainWindow : Window
     /// <summary>The visible recording dot.</summary>
     public Lamp RecordLamp => _recordLamp;
     /// <inheritdoc />
-    protected override void OnClosed(EventArgs e) { _timer.Stop(); base.OnClosed(e); }
+    protected override void OnClosed(EventArgs e)
+    {
+        _timer.Stop();
+        if (_updates is not null) _updates.Changed -= OnUpdatesChanged;
+        base.OnClosed(e);
+    }
 }

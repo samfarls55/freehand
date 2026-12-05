@@ -168,7 +168,7 @@ History is enabled by default. Turn it off in Settings to stop saving new transc
 
 ### Update, repair, and uninstall
 
-Freehand checks for updates shortly after startup and every six hours while running. When a newer release is available, choose **Update** or **Later**. You can also use **Settings > Check for updates**, or turn off automatic checks there.
+Freehand checks for updates shortly after startup and every six hours while running. When a newer release is available, a banner at the top of the Freehand window offers **Update** or **Later**, and the tray tooltip reads "Freehand update available". You can also use **Settings > Check for updates**, or turn off automatic checks there.
 
 After you accept, Freehand downloads and verifies the installer. Installation waits for recording, transcription, and text delivery to finish. Retry or discard any retained recording before updating. Setup preserves your settings, dictionary, and history, checks the updated app, and reopens its main window. If installed verification fails, setup restores the previous installation and attempts to reopen it.
 
