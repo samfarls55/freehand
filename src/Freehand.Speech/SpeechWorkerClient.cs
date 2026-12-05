@@ -184,7 +184,7 @@ public sealed class SpeechWorkerClient : ISpeechSession
                     throw new InvalidDataException("Worker authentication failed");
                 await WorkerProtocol.WriteAsync(_pipe, new WorkerMessage(WorkerProtocol.Version, Guid.Empty, "ack"), deadline.Token).ConfigureAwait(false);
                 SetState(ModelState.Loading);
-                var response = await RequestAsync("load", _models.ResolvedDirectory, 0, default, deadline.Token).ConfigureAwait(false);
+                var response = await RequestAsync("load", _models.ResolvedDirectory, 0, default, deadline.Token, model: _options.Model).ConfigureAwait(false);
                 if (response.Kind != "ready") throw new InvalidDataException("Worker did not become ready");
                 LastLoadTime = Stopwatch.GetElapsedTime(started);
                 SetState(ModelState.Ready); return true;
@@ -231,9 +231,9 @@ public sealed class SpeechWorkerClient : ISpeechSession
         finally { _gate.Release(); }
     }
     private async Task<WorkerMessage> RequestAsync(string kind, string? value, int count, ReadOnlyMemory<float> samples, CancellationToken token,
-        string[]? biasPhrases = null)
+        string[]? biasPhrases = null, ModelManifest? model = null)
     {
-        var request = new WorkerMessage(WorkerProtocol.Version, Guid.NewGuid(), kind, value, count, BiasPhrases: biasPhrases);
+        var request = new WorkerMessage(WorkerProtocol.Version, Guid.NewGuid(), kind, value, count, BiasPhrases: biasPhrases, Model: model);
         var pipe = _pipe ?? throw new IOException("Worker disconnected");
         await WorkerProtocol.WriteAsync(pipe, request, token).ConfigureAwait(false);
         if (count > 0) await WorkerProtocol.WriteAudioAsync(pipe, samples, token).ConfigureAwait(false);
@@ -247,7 +247,9 @@ public sealed class SpeechWorkerClient : ISpeechSession
             var reason = Enum.TryParse<WorkerFailure>(response.Value, out var parsed) && Enum.IsDefined(parsed)
                 ? parsed : WorkerFailure.Protocol;
             _reportFailure?.Invoke(request.RequestId, reason.ToString());
-            throw new InvalidDataException("Worker reported " + reason);
+            throw new InvalidDataException(reason == WorkerFailure.NoDiscreteGpu
+                ? "This speech model needs a discrete Vulkan GPU, and none was found. It never runs on the CPU."
+                : "Worker reported " + reason);
         }
         return response;
     }

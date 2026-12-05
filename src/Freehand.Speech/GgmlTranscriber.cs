@@ -8,7 +8,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Freehand.Speech;
 
 // The pinned transcribe.cpp v0.4.1 ABI. One worker owns one sequential session.
-internal sealed class GgmlTranscriber(string modelDirectory) : ITranscriber
+internal sealed class GgmlTranscriber(string modelDirectory, ModelManifest model) : ITranscriber
 {
     private static readonly float[] PreparationSamples = new float[AudioChunk.SampleRate];
     private SessionHandle? _session;
@@ -20,7 +20,7 @@ internal sealed class GgmlTranscriber(string modelDirectory) : ITranscriber
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (IsReady) return ValueTask.FromResult(true);
-        var modelPath = Path.Combine(modelDirectory, ModelResolver.RequiredFiles[0]);
+        var modelPath = Path.Combine(modelDirectory, model.Files[0].Name);
         if (!File.Exists(modelPath)) return ValueTask.FromResult(false);
         Native.BackendParamsInit(out var backends);
         backends.AllowedBackends = 5; // CPU and Vulkan only.
@@ -32,7 +32,7 @@ internal sealed class GgmlTranscriber(string modelDirectory) : ITranscriber
         load.Backend = 0;
         Native.SessionParamsInit(out var session);
         session.Threads = 4;
-        session.Context = ModelResolver.DecoderContext;
+        session.Context = model.DecoderContext;
         var encodedPath = Marshal.StringToCoTaskMemUTF8(modelPath);
         IntPtr pointer;
         try { Check(Native.Open(encodedPath, ref load, ref session, out pointer)); }
@@ -43,12 +43,12 @@ internal sealed class GgmlTranscriber(string modelDirectory) : ITranscriber
         if (info.DeviceType != 1 || Marshal.PtrToStringUTF8(info.Kind) != "vulkan")
         {
             _session.Dispose(); _session = null;
-            throw new InvalidOperationException("A discrete Vulkan GPU is required for this development candidate.");
+            throw new NoDiscreteGpuException();
         }
         // Keep the existing hint character boundary. Native token IDs come from
         // the selected GGUF's tokenizer, never from this validator.
         _hotwords = new ParakeetHotwords(Path.Combine(AppContext.BaseDirectory, ParakeetHotwords.VocabularyFile));
-        if (ModelResolver.VoiceActivityModel is { } detectorModel)
+        if (model.VoiceActivityModel is { } detectorModel)
             _speechPresence = new SpeechPresenceDetector(Path.Combine(modelDirectory, detectorModel));
         // Prepare encoder/decoder pipelines while loading can overlap recording.
         // A short run avoids spending the cold-start budget on discarded audio;
@@ -164,3 +164,6 @@ internal sealed class GgmlTranscriber(string modelDirectory) : ITranscriber
         [DllImport(Library, EntryPoint = "transcribe_status_string", CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr StatusString(int status);
     }
 }
+
+/// <summary>A GPU model found no discrete Vulkan device. It never runs on the CPU instead.</summary>
+internal sealed class NoDiscreteGpuException() : InvalidOperationException("A discrete Vulkan GPU is required for this model.");

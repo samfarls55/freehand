@@ -70,6 +70,36 @@ class, memory) and for accuracy in each category. A report from a different spli
 different test set (its manifest hashes differ) is refused before any clip is replayed, with
 exit code 2.
 
+### Candidate speech models
+
+`-Candidate` picks the speech model, so a bake-off needs no code changes between runs:
+
+| Candidate | Manifest | Runtime |
+|---|---|---|
+| `parakeet-tdt-110m-cpu` (default) | `packaging/model-manifest.json` | sherpa-onnx, CPU |
+| `qwen3-asr-1.7b-q4` | `packaging/accuracy-model-manifest.json` | transcribe.cpp, Vulkan |
+| `qwen3-asr-1.7b-q8` | `packaging/candidates/qwen3-asr-1.7b-q8.json` | transcribe.cpp, Vulkan |
+| `parakeet-tdt-0.6b-v2-q8` | `packaging/candidates/parakeet-tdt-0.6b-v2-q8.json` | transcribe.cpp, Vulkan |
+
+```powershell
+pwsh -File scripts/benchmark.ps1 -Candidate qwen3-asr-1.7b-q8 -MaxSegmentSeconds 20
+pwsh -File scripts/benchmark.ps1 -Candidate qwen3-asr-1.7b-q8 -Dictionary "$env:LOCALAPPDATA/Freehand/dictionary.txt"
+```
+
+Each manifest pins its files by source repository, revision, exact size and SHA-256, and names
+its license and notice files. A GPU candidate downloads its files once into the ignored
+`artifacts/model-cache/<DirectoryName>`, checks every size and hash, and copies the license and
+notice files beside them. It runs on this checkout's build with the pinned transcribe.cpp
+runtime from `tools/Freehand.Native` (built once with Git, CMake, Ninja and the VS C++ Build
+Tools, then verified each run; `-RuntimeSource` names an existing cache) and the same
+`GGML_VK_*` settings as the GPU accuracy profile. Without a discrete Vulkan GPU the run stops
+with that message before any clip is replayed. It never runs on the CPU.
+
+`-MaxSegmentSeconds` (1-60) overrides the manifest's segment length. `-Dictionary` applies a
+dictionary file's terms as bias and its corrections, as the app does; without it the run has no
+dictionary. The report records the candidate, its segment length and the dictionary file's
+path, SHA-256 and entry count, so runs with bias on and off compare on the same clips.
+
 Prepare 60 public English read-speech clips with pinned source and audio hashes:
 
 ```powershell
