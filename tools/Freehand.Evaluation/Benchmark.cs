@@ -103,7 +103,7 @@ internal static class Benchmark
         Directory.CreateDirectory(run);
         using var models = new ModelResolver(model, cacheDirectory: Path.Combine(run, "verification"), manifest: manifest);
         var launcher = new ExecutableLauncher(app, Path.Combine(run, "worker-profile"), portableWorker: false);
-        await using var speech = new SpeechWorkerClient(launcher, models, new WorkerOptions { Model = manifest, PrepareWhileActive = manifest.UsesGpu });
+        await using var speech = new SpeechWorkerClient(launcher, models, new WorkerOptions { PrepareWhileActive = manifest.UsesGpu });
         speech.SetIdleTimeout(Timeout.InfiniteTimeSpan);
         using var gpu = Performance.CreateGpuMemoryReader(Path.GetDirectoryName(app)!);
         var scorer = new FrozenScorer(python, Path.Combine(AppContext.BaseDirectory, "score_reports.py"), run, includeText);

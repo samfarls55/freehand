@@ -18,7 +18,7 @@ internal static class DesktopDeliveryBenchmark
             ColdOnly = Environment.GetCommandLineArgs().Contains("--cold-only", StringComparer.Ordinal),
             ReadyOnly = Environment.GetCommandLineArgs().Contains("--ready-only", StringComparer.Ordinal),
         };
-        report.ResidentPolicy = Directory.Exists(ServedSpeech.InstalledGpuDirectory) && !report.ColdOnly;
+        report.ResidentPolicy = ServedSpeech.GpuInstall.IsInstalled && !report.ColdOnly;
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FREEHAND_DATA_DIRECTORY")))
         {
             report.Failures.Add("Desktop delivery measurement requires an isolated data directory.");

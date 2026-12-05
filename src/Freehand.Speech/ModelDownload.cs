@@ -6,16 +6,23 @@ namespace Freehand.Speech;
 /// <summary>
 /// Downloads a pinned model into the data profile. Files land in a staging folder, are verified
 /// by <see cref="ModelResolver"/> for their exact sizes and SHA-256 hashes, and only then move to
-/// the installed folder with the model's license and notice files. A cancelled download keeps its
-/// partial files so a retry resumes; a damaged download is discarded.
+/// the installed folder with the model's license and notice files, replacing a partial or damaged
+/// install. A cancelled download keeps its partial files so a retry resumes; a damaged download is
+/// discarded.
 /// </summary>
-public sealed class ModelDownload(ModelManifest model, string modelsDirectory, string verificationDirectory, HttpClient http)
+public sealed class ModelDownload(ModelManifest model, string modelsDirectory, string verificationDirectory)
 {
     /// <summary>The folder the model is served from once installed.</summary>
     public string InstalledDirectory { get; } = Path.Combine(modelsDirectory, model.DirectoryName);
     private string StagingDirectory => InstalledDirectory + ".download";
-    /// <summary>Whether a verified download has been installed.</summary>
-    public bool IsInstalled => Directory.Exists(InstalledDirectory);
+    /// <summary>
+    /// Whether every pinned file is installed at its exact size. It hashes nothing, so it is cheap to
+    /// ask often; the model's load verifies the hashes.
+    /// </summary>
+    public bool IsInstalled => model.Files.All(asset =>
+        new FileInfo(Path.Combine(InstalledDirectory, asset.Name)) is { Exists: true } file && file.Length == asset.Size);
+    /// <summary>Resolves and verifies the installed model. The caller disposes it.</summary>
+    public ModelResolver CreateResolver() => new(InstalledDirectory, cacheDirectory: verificationDirectory, manifest: model);
     /// <summary>Bytes the download transfers in total.</summary>
     public long TotalBytes { get; } = model.Files.Sum(asset => asset.Size);
 
@@ -24,7 +31,7 @@ public sealed class ModelDownload(ModelManifest model, string modelsDirectory, s
     /// discards the files when they fail verification. Network failures and cancellation throw and
     /// keep the partial files for a retry.
     /// </summary>
-    public async Task<bool> RunAsync(IProgress<double> progress, CancellationToken cancellationToken)
+    public async Task<bool> RunAsync(HttpClient http, IProgress<double> progress, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(StagingDirectory);
         long completed = 0;
@@ -72,6 +79,8 @@ public sealed class ModelDownload(ModelManifest model, string modelsDirectory, s
             await using var target = File.Create(Path.Combine(licenses, name));
             await text.CopyToAsync(target, cancellationToken).ConfigureAwait(false);
         }
+        // A partial or damaged install is replaced.
+        if (Directory.Exists(InstalledDirectory)) Directory.Delete(InstalledDirectory, recursive: true);
         Directory.Move(StagingDirectory, InstalledDirectory);
         return true;
     }

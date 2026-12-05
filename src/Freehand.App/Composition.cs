@@ -39,6 +39,8 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     internal bool IsDictationReady => !UsesGpuModel || _residentPrepared && Speech?.IsReady == true;
     /// <summary>Whether the GPU model is served. The CPU model is served otherwise, and after a failed GPU load.</summary>
     internal bool UsesGpuModel => _served?.UsesGpu == true;
+    /// <summary>Whether the installed GPU model failed to load this session, so the CPU model is served.</summary>
+    internal bool GpuModelFailed => _served?.GpuModelFailed == true;
     /// <summary>The served speech model.</summary>
     internal ModelManifest SpeechModel => _served?.Model ?? ModelResolver.CpuModel;
     internal string? PreparationError => _preparationError;
@@ -56,7 +58,7 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     private ModelResolver? _gpuModels;
     private readonly IWorkerLauncher? _launcher;
     /// <summary>The GPU model download Settings offers on a discrete GPU while the model is absent.</summary>
-    internal GpuModelDownloads? GpuDownloads { get; }
+    internal GpuModelDownload? GpuDownload { get; }
     /// <summary>The served model's app-owned speech worker.</summary>
     public SpeechWorkerClient? Speech => _served?.Active as SpeechWorkerClient;
     /// <summary>The CPU model's resolution and verification, including a custom model folder.</summary>
@@ -98,12 +100,11 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
             // The GPU model is downloaded into the data profile, never shipped in the installer. When it
             // is there, the worker tries it first: the load verifies its files and checks for a discrete
             // Vulkan GPU.
-            var download = new ModelDownload(ModelResolver.GpuModel, Path.Combine(AppDataPaths.DirectoryPath, "models"),
-                Path.Combine(AppDataPaths.DirectoryPath, "verification"), _modelHttp);
+            var install = ServedSpeech.GpuInstall;
             _served = new ServedSpeech(new SpeechWorkerClient(launcher, Models, reportFailure: ReportWorkerFailure),
-                download.IsInstalled ? CreateGpuSpeech() : null, reason => Logs.Write(Guid.Empty, reason));
-            GpuDownloads = new GpuModelDownloads(download,
-                download.IsInstalled ? Task.FromResult(false) : Task.Run(PlatformFactory.HasDiscreteGpu),
+                install.IsInstalled ? CreateGpuSpeech() : null, reason => Logs.Write(Guid.Empty, reason));
+            GpuDownload = new GpuModelDownload(install, _modelHttp,
+                install.IsInstalled ? Task.FromResult(false) : Task.Run(PlatformFactory.HasDiscreteGpu),
                 () => { _gpuInstallPending = true; QueuePreferences(); return Task.CompletedTask; },
                 reason => Logs.Write(Guid.Empty, reason));
             _served.SetIdleTimeout(TimeSpan.FromMinutes(_applied.IdleModelMinutes));
@@ -136,9 +137,8 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     private void ReportWorkerFailure(Guid request, string reason) => Logs.Write(request, "worker-" + reason);
     private SpeechWorkerClient CreateGpuSpeech()
     {
-        _gpuModels = new ModelResolver(ServedSpeech.InstalledGpuDirectory, cacheDirectory: Path.Combine(AppDataPaths.DirectoryPath, "verification"),
-            manifest: ModelResolver.GpuModel);
-        var gpu = new SpeechWorkerClient(_launcher!, _gpuModels, new WorkerOptions { Model = ModelResolver.GpuModel, PrepareWhileActive = true },
+        _gpuModels = ServedSpeech.GpuInstall.CreateResolver();
+        var gpu = new SpeechWorkerClient(_launcher!, _gpuModels, new WorkerOptions { PrepareWhileActive = true },
             reportFailure: ReportWorkerFailure);
         gpu.SetIdleTimeout(Timeout.InfiniteTimeSpan);
         return gpu;
@@ -382,7 +382,7 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
         Settings.Changed -= OnSettingsChanged;
         if (Updates is not null) { Updates.Changed -= OnUpdatesChanged; await Updates.DisposeAsync().ConfigureAwait(false); }
         _updateHttp.Dispose();
-        GpuDownloads?.Cancel();
+        GpuDownload?.Cancel();
         if (Desktop is not null) Desktop.ReadinessInvalidated -= OnReadinessInvalidated;
         await preferences.ConfigureAwait(false);
         await _readinessTask.ConfigureAwait(false);

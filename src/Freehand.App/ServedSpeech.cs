@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Freehand.Abstractions;
 using Freehand.Core;
 using Freehand.Speech;
@@ -15,8 +16,9 @@ internal sealed class ServedSpeech : ISpeechSession
     private readonly Action<string> _log;
     private ISpeechSession? _gpu;
 
-    /// <summary>Where the GPU model is installed: the data profile, never the installer.</summary>
-    internal static string InstalledGpuDirectory => Path.Combine(AppDataPaths.DirectoryPath, "models", ModelResolver.GpuModel.DirectoryName);
+    /// <summary>The GPU model's install in the data profile, never the installer.</summary>
+    internal static ModelDownload GpuInstall => new(ModelResolver.GpuModel, Path.Combine(AppDataPaths.DirectoryPath, "models"),
+        Path.Combine(AppDataPaths.DirectoryPath, "verification"));
 
     /// <param name="cpu">The CPU model's session.</param>
     /// <param name="gpu">The GPU model's session, or null when the GPU model is not installed.</param>
@@ -30,6 +32,8 @@ internal sealed class ServedSpeech : ISpeechSession
 
     /// <summary>Whether the GPU model is served. False after a fallback.</summary>
     internal bool UsesGpu => _gpu is not null;
+    /// <summary>Whether the GPU model failed to load this session, so the CPU model is served instead.</summary>
+    internal bool GpuModelFailed { get; private set; }
     /// <summary>The served model.</summary>
     internal ModelManifest Model => UsesGpu ? ModelResolver.GpuModel : ModelResolver.CpuModel;
     /// <summary>The served model's session.</summary>
@@ -49,23 +53,21 @@ internal sealed class ServedSpeech : ISpeechSession
         string reason;
         try
         {
-            try
+            if (await gpu.LoadAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (await gpu.LoadAsync(cancellationToken).ConfigureAwait(false))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return arm();
-                }
-                reason = "ModelUnverified";
+                cancellationToken.ThrowIfCancellationRequested();
+                return arm();
             }
-            catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                reason = e.GetType().Name;
-            }
+            reason = "ModelUnverified";
+        }
+        // The worker fails to launch, disconnects, reports a load failure such as no discrete GPU, or times out.
+        catch (Exception e) when (e is IOException or InvalidDataException or TimeoutException or Win32Exception)
+        {
+            reason = e.GetType().Name;
         }
         finally { gpu.FinishWork(); }
         _log("speech-gpu-fallback-" + reason);
-        _gpu = null;
+        _gpu = null; GpuModelFailed = true;
         gpu.Changed -= OnChanged;
         await gpu.DisposeAsync().ConfigureAwait(false);
         Changed?.Invoke(this, EventArgs.Empty);
@@ -78,7 +80,7 @@ internal sealed class ServedSpeech : ISpeechSession
     /// </summary>
     internal async Task InstallAsync(ISpeechSession gpu, CancellationToken cancellationToken)
     {
-        _gpu = gpu;
+        _gpu = gpu; GpuModelFailed = false;
         gpu.Changed += OnChanged;
         await _cpu.ResetAsync(cancellationToken).ConfigureAwait(false);
         Changed?.Invoke(this, EventArgs.Empty);

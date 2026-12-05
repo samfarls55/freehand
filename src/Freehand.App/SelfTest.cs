@@ -49,9 +49,18 @@ public static class SelfTest
         }
     }
 
+    /// <summary>
+    /// The models the self-test transcribes with. The CPU model ships in the installer and is always
+    /// checked. The GPU model is the user's own download and falls back to the CPU model when it
+    /// can't load, so it is checked only with <c>--gpu-model</c>.
+    /// </summary>
+    internal static ModelManifest[] SpeechModels(string[] args) =>
+        args.Contains("--gpu-model", StringComparer.Ordinal) ? [ModelResolver.CpuModel, ModelResolver.GpuModel] : [ModelResolver.CpuModel];
+
     /// <summary>Runs the checks.</summary>
+    /// <param name="args">Command line. <c>--gpu-model</c> also checks the installed GPU model.</param>
     /// <returns>0 if everything passed.</returns>
-    public static int Run()
+    public static int Run(string[] args)
     {
         var failures = 0;
 
@@ -60,7 +69,7 @@ public static class SelfTest
         failures += CheckModelDiscovery();
         failures += CheckPlatformLayer();
         if (File.Exists(Path.Combine(AppContext.BaseDirectory, "fixtures", "jfk.wav")))
-            failures += EngineeringChecks.CheckSpeechAsync().GetAwaiter().GetResult();
+            failures += EngineeringChecks.CheckSpeechAsync(SpeechModels(args)).GetAwaiter().GetResult();
 
         Console.WriteLine(failures == 0 ? "self-test: PASS" : $"self-test: {failures} FAILED");
         return failures == 0 ? 0 : 1;

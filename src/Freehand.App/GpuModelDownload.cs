@@ -5,9 +5,9 @@ namespace Freehand.App;
 /// <summary>What Settings shows for the GPU model download.</summary>
 internal enum GpuDownloadPhase
 {
-    /// <summary>No discrete GPU, or the GPU model is installed.</summary>
+    /// <summary>No discrete GPU, or every GPU model file is installed.</summary>
     Hidden,
-    /// <summary>A discrete GPU is present and the GPU model is not installed.</summary>
+    /// <summary>A discrete GPU is present and the GPU model is absent, partial or damaged.</summary>
     Offered,
     /// <summary>Downloading; cancel keeps the partial files for the next attempt.</summary>
     Downloading,
@@ -19,8 +19,9 @@ internal enum GpuDownloadPhase
 /// The one-action GPU model download behind Settings. Dictation keeps using the CPU model until
 /// the download verifies; then <c>installed</c> hands the model to the speech session.
 /// </summary>
-internal sealed class GpuModelDownloads
+internal sealed class GpuModelDownload
 {
+    private readonly HttpClient _http;
     private readonly Task<bool> _discreteGpu;
     private readonly Func<Task> _installed;
     private readonly Action<string> _log;
@@ -29,12 +30,13 @@ internal sealed class GpuModelDownloads
     private bool _failed;
 
     /// <param name="download">The pinned GPU model's download into the data profile.</param>
+    /// <param name="http">Fetches the model's files.</param>
     /// <param name="discreteGpu">Whether a discrete GPU is present, probed off the UI thread.</param>
     /// <param name="installed">Serves the model once it is installed.</param>
     /// <param name="log">Writes fixed reason codes to the diagnostic log.</param>
-    internal GpuModelDownloads(ModelDownload download, Task<bool> discreteGpu, Func<Task> installed, Action<string> log)
+    internal GpuModelDownload(ModelDownload download, HttpClient http, Task<bool> discreteGpu, Func<Task> installed, Action<string> log)
     {
-        Download = download; _discreteGpu = discreteGpu; _installed = installed; _log = log;
+        Download = download; _http = http; _discreteGpu = discreteGpu; _installed = installed; _log = log;
         if (!discreteGpu.IsCompleted) _ = discreteGpu.ContinueWith(_ => Changed?.Invoke(this, EventArgs.Empty), TaskScheduler.Default);
     }
 
@@ -60,7 +62,7 @@ internal sealed class GpuModelDownloads
         var installed = false;
         try
         {
-            installed = await Download.RunAsync(new ProgressReport(this), cancellation.Token).ConfigureAwait(false);
+            installed = await Download.RunAsync(_http, new ProgressReport(this), cancellation.Token).ConfigureAwait(false);
             _failed = !installed;
             if (!installed) _log("gpu-download-unverified");
         }
@@ -82,7 +84,7 @@ internal sealed class GpuModelDownloads
     /// <summary>Cancels a running download. Its partial files stay for the next attempt.</summary>
     internal void Cancel() { lock (_sync) _cancel?.Invoke(); }
 
-    private sealed class ProgressReport(GpuModelDownloads owner) : IProgress<double>
+    private sealed class ProgressReport(GpuModelDownload owner) : IProgress<double>
     {
         public void Report(double value)
         {

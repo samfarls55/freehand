@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Freehand.App;
+using Freehand.App.Design;
 using Freehand.App.Views;
 using Freehand.Speech;
 using Shouldly;
@@ -33,19 +34,21 @@ public sealed class GpuModelDownloadUiTests : IDisposable
 
     public void Dispose() { _data.Dispose(); Directory.Delete(_root, recursive: true); }
 
-    private GpuModelDownloads Downloads(bool discreteGpu, ModelManifest? model = null) =>
-        new(new ModelDownload(model ?? Model, Path.Combine(_root, "models"), Path.Combine(_root, "verification"), new HttpClient(_source)),
+    private GpuModelDownload Download(bool discreteGpu, ModelManifest? model = null) =>
+        new(new ModelDownload(model ?? Model, Path.Combine(_root, "models"), Path.Combine(_root, "verification")), new HttpClient(_source),
             Task.FromResult(discreteGpu), () => { _installs++; return Task.CompletedTask; }, _ => { });
 
-    private Window Show(GpuModelDownloads downloads, bool servesGpuModel = false)
+    private Window Show(GpuModelDownload download, bool servesGpuModel = false, bool gpuModelFailed = false)
     {
-        var window = new Window { Content = new SettingsView(_data.Settings, null, null, servesGpuModel, downloads), Width = 540, Height = 1100 };
+        var window = new Window { Content = new SettingsView(_data.Settings, null, null, servesGpuModel, download, gpuModelFailed), Width = 540, Height = 1100 };
         window.Show(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
         return window;
     }
 
     private static Button? Action(Window window) => window.GetVisualDescendants().OfType<Button>()
         .SingleOrDefault(b => b.IsEffectivelyVisible && b.Content is string text && (text.StartsWith("Download", StringComparison.Ordinal) || text is "Cancel" or "Retry"));
+    private static TextBlock Label(Window window, string text) =>
+        window.GetVisualDescendants().OfType<TextBlock>().Single(t => t.IsEffectivelyVisible && t.Text == text);
     private static bool Shows(Window window, string text) =>
         window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && t.Text == text);
     private static async Task Until(Window window, Func<bool> condition)
@@ -62,7 +65,7 @@ public sealed class GpuModelDownloadUiTests : IDisposable
     [AvaloniaFact]
     public void Without_a_discrete_GPU_Settings_offers_no_download()
     {
-        var window = Show(Downloads(discreteGpu: false));
+        var window = Show(Download(discreteGpu: false));
         try
         {
             Action(window).ShouldBeNull();
@@ -75,11 +78,11 @@ public sealed class GpuModelDownloadUiTests : IDisposable
     [AvaloniaFact]
     public void With_a_discrete_GPU_and_no_GPU_model_Settings_offers_one_download_with_its_size()
     {
-        var window = Show(Downloads(discreteGpu: true, ModelResolver.GpuModel));
+        var window = Show(Download(discreteGpu: true, ModelResolver.GpuModel));
         try
         {
             Action(window)!.Content.ShouldBe("Download 1.3 GB");
-            Shows(window, "Qwen3-ASR 1.7B for your GPU").ShouldBeTrue();
+            Shows(window, "Qwen3-ASR 1.7B").ShouldBeTrue();
             UiCapture.Save(window, "gpu-model-absent-540.png");
         }
         finally { window.Close(); }
@@ -89,11 +92,12 @@ public sealed class GpuModelDownloadUiTests : IDisposable
     public async Task Downloading_shows_progress_and_cancel_returns_to_the_offer()
     {
         _source.Stall = "https://models.test/detector.gguf";
-        var window = Show(Downloads(discreteGpu: true));
+        var window = Show(Download(discreteGpu: true));
         try
         {
             Action(window)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Until(window, () => Shows(window, "Downloading Qwen3-ASR 1.7B · 60%"));
+            await Until(window, () => window.GetVisualDescendants().OfType<ProgressBar>().SingleOrDefault(p => p.IsEffectivelyVisible)?.Value >= 59.5);
+            Shows(window, "Downloading Qwen3-ASR 1.7B").ShouldBeTrue();
             Action(window)!.Content.ShouldBe("Cancel");
             window.GetVisualDescendants().OfType<ProgressBar>().Single(p => p.IsEffectivelyVisible).Value.ShouldBe(60, 0.5);
             UiCapture.Save(window, "gpu-model-downloading-540.png");
@@ -110,12 +114,13 @@ public sealed class GpuModelDownloadUiTests : IDisposable
     public async Task A_damaged_download_fails_and_retry_installs_the_model()
     {
         _source.Damaged = true;
-        var window = Show(Downloads(discreteGpu: true));
+        var window = Show(Download(discreteGpu: true));
         try
         {
             Action(window)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(window, () => Action(window)?.Content is "Retry");
-            Shows(window, "Download failed").ShouldBeTrue();
+            Label(window, "Qwen3-ASR 1.7B · download failed").Foreground.ShouldBe(Tokens.Brushes.Attention);
+            Action(window)!.Classes.ShouldContain("accent");
             _installs.ShouldBe(0);
             UiCapture.Save(window, "gpu-model-failed-540.png");
 
@@ -131,14 +136,30 @@ public sealed class GpuModelDownloadUiTests : IDisposable
     [AvaloniaFact]
     public async Task The_active_GPU_model_is_named_and_offers_no_download()
     {
-        var downloads = Downloads(discreteGpu: true);
-        (await downloads.Download.RunAsync(new Progress<double>(), CancellationToken.None)).ShouldBeTrue();
-        var window = Show(downloads, servesGpuModel: true);
+        var download = Download(discreteGpu: true);
+        (await download.Download.RunAsync(new HttpClient(_source), new Progress<double>(), CancellationToken.None)).ShouldBeTrue();
+        var window = Show(download, servesGpuModel: true);
         try
         {
             Action(window).ShouldBeNull();
             Shows(window, "Qwen3-ASR 1.7B").ShouldBeTrue();
             UiCapture.Save(window, "gpu-model-active-540.png");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task An_installed_GPU_model_that_did_not_load_is_named_in_amber_without_an_action()
+    {
+        var download = Download(discreteGpu: true);
+        (await download.Download.RunAsync(new HttpClient(_source), new Progress<double>(), CancellationToken.None)).ShouldBeTrue();
+        var window = Show(download, servesGpuModel: false, gpuModelFailed: true);
+        try
+        {
+            Shows(window, "Parakeet TDT 110M").ShouldBeTrue();
+            Label(window, "Qwen3-ASR 1.7B didn't load").Foreground.ShouldBe(Tokens.Brushes.Attention);
+            Action(window).ShouldBeNull();
+            UiCapture.Save(window, "gpu-model-installed-cpu-fallback-540.png");
         }
         finally { window.Close(); }
     }

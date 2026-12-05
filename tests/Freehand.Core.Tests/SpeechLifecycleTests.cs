@@ -34,7 +34,7 @@ public sealed class SpeechLifecycleTests
     {
         var launcher = new PipeWorkerLauncher();
         var candidate = new ModelManifest("candidate/1", "candidate", 128, [new ModelAsset("candidate.gguf", 1, new string('0', 64))], Runtime: "vulkan");
-        await using var client = new SpeechWorkerClient(launcher, new VerifiedAssets(), new WorkerOptions { Model = candidate });
+        await using var client = new SpeechWorkerClient(launcher, new VerifiedAssets(candidate));
 
         (await client.LoadAsync(CancellationToken.None)).ShouldBeTrue();
 
@@ -368,8 +368,9 @@ public sealed class SpeechLifecycleTests
             PrepareWhileActive = true, IdleTimeout = Timeout.InfiniteTimeSpan, StartupTimeout = TimeSpan.FromSeconds(2),
             ShutdownTimeout = shutdown ?? TimeSpan.FromSeconds(5), InferenceTimeout = TimeSpan.FromSeconds(5),
         }, time);
-    private sealed class VerifiedAssets : IModelAssets
+    private sealed class VerifiedAssets(ModelManifest? manifest = null) : IModelAssets
     {
+        public ModelManifest Manifest { get; } = manifest ?? ModelResolver.CpuModel;
         public string ResolvedDirectory => Path.GetTempPath();
         public Task<bool> VerifyAsync(CancellationToken cancellationToken, bool force = false) => Task.FromResult(true);
     }
