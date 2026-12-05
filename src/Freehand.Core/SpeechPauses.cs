@@ -11,10 +11,11 @@ internal readonly record struct SpeechPiece(ReadOnlyMemory<float> Audio, bool Is
 /// a segment, as the end of a sentence and write a period there: "we had decided to. Keep the doors".
 /// </summary>
 /// <remarks>
-/// Two measures. Long pauses are shortened before the model hears them, so punctuation follows the
+/// Three measures. Long pauses are shortened before the model hears them, so punctuation follows the
 /// words. Each segment cut also gets a bridge: the audio on both sides of the cut, decoded as one
 /// piece. Where the bridge reads straight through the cut, with no punctuation, the period the model
-/// wrote at the end of the earlier segment is dropped.
+/// wrote at the end of the earlier segment is dropped. Last, a period the words around it rule out,
+/// such as one after "to" or before "when", is dropped wherever it falls.
 /// </remarks>
 internal static class SpeechPauses
 {
@@ -107,7 +108,45 @@ internal static class SpeechPauses
             text.Append(next);
             bridge = null;
         }
-        return text.ToString();
+        var words = text.ToString().Split(' ');
+        for (var i = 0; i + 1 < words.Length; i++)
+        {
+            var (last, next) = (words[i], words[i + 1]);
+            if (last.Length < 2 || last[^1] != '.' || next.Length == 0 || !char.IsUpper(next[0])) continue;
+            var first = next.TrimEnd(',', '.', '!', '?', ';', ':').Replace('’', '\'');
+            if (!CannotEnd.Contains(last[..^1].Replace('’', '\''))
+                && !(Continues.Contains(first) && IsFragment(words.AsSpan(i + 1)))) continue;
+            words[i] = last[..^1];
+            // "I", and names with a capital past their first letter: "NASA", "OpenAI".
+            var keepCapital = first == "I" || first.StartsWith("I'", StringComparison.Ordinal) || first.Skip(1).Any(char.IsUpper);
+            if (!keepCapital) words[i + 1] = char.ToLowerInvariant(next[0]) + next[1..];
+        }
+        return string.Join(' ', words);
+    }
+
+    // A period after a word that cannot end a sentence, or before one that continues it, is a pause the model read as
+    // a sentence end: "time for me to. See how", "that sentence. When it's". Bridges miss these when the pause falls
+    // inside a segment, or when the model punctuates the bridge too.
+    // Case matters: "plan A." ends a sentence where "a." does not.
+    private static readonly HashSet<string> CannotEnd = new(
+        ("a an the my your our their its to and or nor but because if than whether although unless whereas very "
+        + "I'm we're you're they're he's she's it's that's there's").Split(' '), StringComparer.Ordinal);
+    private static readonly HashSet<string> Continues = new(
+        "when where while because which whom whose than unless until whereas whether".Split(' '), StringComparer.OrdinalIgnoreCase);
+
+    // "When it's really one sentence." has no main clause, so it belongs to the sentence before. A longer clause, or
+    // one with a comma ("When I look at this box, I want..."), is usually a sentence of its own.
+    private static bool IsFragment(ReadOnlySpan<string> words)
+    {
+        for (var i = 0; i < words.Length && i < 8; i++)
+        {
+            var word = words[i];
+            if (word.EndsWith(',') || word.EndsWith(';') || word.EndsWith(':')) return false;
+            // "When should we leave?" is a question of its own.
+            if (word.EndsWith('?')) return false;
+            if (word.EndsWith('.') || word.EndsWith('!')) return true;
+        }
+        return words.Length <= 8;
     }
 
     // Drops the period ending `text` when the bridge reads the last word before the cut straight into the first word
