@@ -23,7 +23,7 @@ internal sealed record RunConditions(string? Build, SpeechModel Model, string Gp
     }
 
     /// <summary>A laptop GPU slows down on battery, so a run on battery keeps its latency results out of the targets.</summary>
-    internal Gate[] Count(Gate[] gates) => Power != Battery ? gates
+    internal Gate[] MarkNotCounted(Gate[] gates) => Power != Battery ? gates
         : gates.Select(gate => gate.Name.StartsWith("latency", StringComparison.Ordinal) ? gate with { NotCounted = "battery power" } : gate).ToArray();
 
     /// <summary>Whether every gate that counts toward the targets passed.</summary>

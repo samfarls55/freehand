@@ -132,7 +132,7 @@ public sealed record ModelManifest(string Version, string DirectoryName, int Fea
     /// <summary>Whether the model runs on a discrete Vulkan GPU. Its worker never runs it on the CPU.</summary>
     public bool UsesGpu => Runtime == "vulkan";
     /// <summary>The model's name for settings and measurements.</summary>
-    public string Name => DisplayName ?? "Parakeet TDT 110M";
+    public string Name => DisplayName ?? DirectoryName;
     /// <summary>Reads a manifest file such as <c>packaging/model-manifest.json</c>.</summary>
     public static ModelManifest Read(string path)
     {

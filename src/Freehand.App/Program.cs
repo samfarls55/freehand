@@ -12,7 +12,7 @@ public static class Program
     internal static long LaunchedAt { get; } = Stopwatch.GetTimestamp();
     internal static IDesktopIntegration? Desktop { get; private set; }
     /// <summary>Starts the app, or runs a headless self-test.</summary>
-    /// <param name="args">Command line. <c>--selftest</c> exits without showing UI.</param>
+    /// <param name="args">Command line. <c>--selftest</c> exits without showing UI; add <c>--gpu-model</c> to check the installed GPU model too.</param>
     /// <returns>0 on success.</returns>
     [STAThread]
     public static int Main(string[] args)
@@ -57,7 +57,7 @@ public static class Program
         // publishing.
         if (args.Contains("--selftest", StringComparer.OrdinalIgnoreCase))
         {
-            return SelfTest.Run();
+            return SelfTest.Run(args);
         }
 
         using var desktop = PlatformFactory.CreateDesktopIntegration();

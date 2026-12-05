@@ -20,8 +20,6 @@ public sealed record WorkerOptions
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(5);
     /// <summary>Prepares a ready GPU worker during accepted work, stopping between requests when work finishes.</summary>
     public bool PrepareWhileActive { get; init; }
-    /// <summary>The pinned model the worker loads and verifies.</summary>
-    public ModelManifest Model { get; init; } = ModelResolver.CpuModel;
 }
 internal sealed record WorkerMessage(int Version, Guid RequestId, string Kind, string? Value = null, int SampleCount = 0, int ProcessId = 0,
     string[]? BiasPhrases = null, ModelManifest? Model = null);

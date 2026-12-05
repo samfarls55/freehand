@@ -71,29 +71,30 @@ internal static class EngineeringChecks
         }
         catch (Exception e) { Console.Error.WriteLine("Desktop check failed: " + e); return 1; }
     }
-    /// <summary>Checks the bundled CPU model, and the GPU model too when it is installed in the data profile.</summary>
-    internal static async Task<int> CheckSpeechAsync()
+    /// <summary>Checks each model: the bundled CPU model, and the GPU model installed in the data profile.</summary>
+    internal static async Task<int> CheckSpeechAsync(IReadOnlyList<ModelManifest> models)
     {
         try
         {
             var audio = ReadFixture();
-            using (var cpu = new ModelResolver())
-                await CheckModelAsync(cpu, ModelResolver.CpuModel, audio).ConfigureAwait(false);
-            if (Directory.Exists(ServedSpeech.InstalledGpuDirectory))
+            foreach (var model in models)
             {
-                using var gpu = new ModelResolver(ServedSpeech.InstalledGpuDirectory, manifest: ModelResolver.GpuModel);
-                await CheckModelAsync(gpu, ModelResolver.GpuModel, audio).ConfigureAwait(false);
+                var install = ServedSpeech.GpuInstall;
+                if (model.UsesGpu && !install.IsInstalled) throw new IOException(model.Name + " is not installed in " + install.InstalledDirectory);
+                using var resolver = model.UsesGpu ? install.CreateResolver() : new ModelResolver();
+                await CheckModelAsync(resolver, audio).ConfigureAwait(false);
             }
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine("Speech check failed: " + e); return 1; }
     }
-    private static async Task CheckModelAsync(ModelResolver models, ModelManifest model, float[] audio)
+    private static async Task CheckModelAsync(ModelResolver models, float[] audio)
     {
+        var model = models.Manifest;
         string? rejection = null;
         var invalidAudio = new float[] { 1.1f };
         await using var speech = new SpeechWorkerClient(PlatformFactory.CreateWorkerLauncher() ?? throw new InvalidOperationException("Worker launcher unavailable"), models,
-            new WorkerOptions { Model = model }, reportFailure: (_, reason) => rejection = reason);
+            reportFailure: (_, reason) => rejection = reason);
         for (var run = 0; run < 2; run++)
         {
             await speech.BeginWorkAsync(CancellationToken.None).ConfigureAwait(false);

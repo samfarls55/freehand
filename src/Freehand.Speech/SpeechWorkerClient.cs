@@ -184,7 +184,7 @@ public sealed class SpeechWorkerClient : ISpeechSession
                     throw new InvalidDataException("Worker authentication failed");
                 await WorkerProtocol.WriteAsync(_pipe, new WorkerMessage(WorkerProtocol.Version, Guid.Empty, "ack"), deadline.Token).ConfigureAwait(false);
                 SetState(ModelState.Loading);
-                var response = await RequestAsync("load", _models.ResolvedDirectory, 0, default, deadline.Token, model: _options.Model).ConfigureAwait(false);
+                var response = await RequestAsync("load", _models.ResolvedDirectory, 0, default, deadline.Token, model: _models.Manifest).ConfigureAwait(false);
                 if (response.Kind != "ready") throw new InvalidDataException("Worker did not become ready");
                 LastLoadTime = Stopwatch.GetElapsedTime(started);
                 SetState(ModelState.Ready); return true;

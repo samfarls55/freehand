@@ -70,13 +70,7 @@ foreach ($project in $projects) {
 }
 
 if ($gpu) {
-    # The pinned Vulkan runtime is built once (Git, CMake, Ninja and VS C++ Build Tools) and verified on every run.
-    $prepare = Join-Path $projectRoot 'tools/Freehand.Native/prepare.ps1'
-    if ($RuntimeSource) { & $prepare -OutputDirectory $RuntimeSource -VerifyOnly }
-    else {
-        $RuntimeSource = Join-Path $projectRoot 'artifacts/native-cache/transcribe-0.4.1-freehand-read2'
-        & $prepare -OutputDirectory $RuntimeSource
-    }
+    $RuntimeSource = Initialize-FreehandNativeRuntime $RuntimeSource
     $runtime = Get-Content -LiteralPath (Join-Path $projectRoot 'packaging/accuracy-runtime-manifest.json') -Raw | ConvertFrom-Json
     foreach ($file in @($runtime.Files.Name) + 'native-build.json') {
         Copy-Item -LiteralPath (Join-Path $RuntimeSource $file) -Destination (Split-Path -Parent $App) -Force

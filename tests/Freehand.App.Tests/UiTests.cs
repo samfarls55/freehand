@@ -113,7 +113,7 @@ public sealed class MainWindowTests
         try
         {
             view.GetVisualDescendants().OfType<NumericUpDown>().Any(control => control.IsEffectivelyVisible).ShouldBe(!gpu);
-            view.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "While Freehand is open" && t.IsEffectivelyVisible).ShouldBe(gpu);
+            view.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text is "Model residency" or "While Freehand is open").ShouldBeFalse();
             view.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == name && t.IsEffectivelyVisible).ShouldBeTrue();
             data.Settings.Data.IdleModelMinutes.ShouldBe(5);
         }

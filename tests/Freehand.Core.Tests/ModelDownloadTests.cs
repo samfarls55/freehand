@@ -33,7 +33,8 @@ public sealed class ModelDownloadTests : IDisposable
         ],
     };
 
-    private ModelDownload Download() => new(Model, Path.Combine(_data, "models"), Path.Combine(_data, "verification"), new HttpClient(_source));
+    private ModelDownload Download() => new(Model, Path.Combine(_data, "models"), Path.Combine(_data, "verification"));
+    private HttpClient Http => new(_source);
     private string Installed => Path.Combine(_data, "models", "test-model");
 
     [Fact]
@@ -43,7 +44,7 @@ public sealed class ModelDownloadTests : IDisposable
         download.IsInstalled.ShouldBeFalse();
         var progress = new List<double>();
 
-        (await download.RunAsync(new Progress(progress), CancellationToken.None)).ShouldBeTrue();
+        (await download.RunAsync(Http, new Progress(progress), CancellationToken.None)).ShouldBeTrue();
 
         download.IsInstalled.ShouldBeTrue();
         (await File.ReadAllBytesAsync(Path.Combine(Installed, "weights.gguf"))).ShouldBe(Weights);
@@ -75,14 +76,14 @@ public sealed class ModelDownloadTests : IDisposable
         _source.Files["https://models.test/weights.gguf"] = served;
         var download = Download();
 
-        (await download.RunAsync(new Progress([]), CancellationToken.None)).ShouldBeFalse(damage);
+        (await download.RunAsync(Http, new Progress([]), CancellationToken.None)).ShouldBeFalse(damage);
 
         download.IsInstalled.ShouldBeFalse();
         Directory.EnumerateFiles(_data, "*.gguf", SearchOption.AllDirectories).ShouldBeEmpty();
         // Retry downloads every file again and installs once the source is sound.
         _source.Files["https://models.test/weights.gguf"] = Weights;
         _source.Requests.Clear();
-        (await download.RunAsync(new Progress([]), CancellationToken.None)).ShouldBeTrue();
+        (await download.RunAsync(Http, new Progress([]), CancellationToken.None)).ShouldBeTrue();
         download.IsInstalled.ShouldBeTrue();
         _source.Requests.ShouldBe([("https://models.test/weights.gguf", null), ("https://models.test/detector.gguf", null)]);
     }
@@ -94,7 +95,7 @@ public sealed class ModelDownloadTests : IDisposable
         var download = Download();
         using var cancellation = new CancellationTokenSource();
 
-        var running = download.RunAsync(new Progress([]), cancellation.Token);
+        var running = download.RunAsync(Http, new Progress([]), cancellation.Token);
         await _source.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await cancellation.CancelAsync();
 
@@ -102,10 +103,33 @@ public sealed class ModelDownloadTests : IDisposable
         download.IsInstalled.ShouldBeFalse();
         _source.StallAfter = null;
         _source.Requests.Clear();
-        (await download.RunAsync(new Progress([]), CancellationToken.None)).ShouldBeTrue();
+        (await download.RunAsync(Http, new Progress([]), CancellationToken.None)).ShouldBeTrue();
         download.IsInstalled.ShouldBeTrue();
         (await File.ReadAllBytesAsync(Path.Combine(Installed, "weights.gguf"))).ShouldBe(Weights);
         _source.Requests.ShouldBe([("https://models.test/weights.gguf", 100_000L), ("https://models.test/detector.gguf", null)]);
+    }
+
+    public static TheoryData<string, Action<string>> DamagedInstalls => new()
+    {
+        { "a file is missing", folder => File.Delete(Path.Combine(folder, "detector.gguf")) },
+        { "a file is one byte short", folder => { using var file = File.OpenWrite(Path.Combine(folder, "weights.gguf")); file.SetLength(Weights.Length - 1); } },
+        { "only the folder is left", folder => { foreach (var file in Directory.EnumerateFiles(folder)) File.Delete(file); } },
+    };
+
+    [Theory]
+    [MemberData(nameof(DamagedInstalls))]
+    public async Task A_partial_or_damaged_install_is_not_installed_and_the_next_download_replaces_it(string damage, Action<string> damageInstall)
+    {
+        var download = Download();
+        (await download.RunAsync(Http, new Progress([]), CancellationToken.None)).ShouldBeTrue();
+        damageInstall(Installed);
+
+        download.IsInstalled.ShouldBeFalse(damage);
+        (await download.RunAsync(Http, new Progress([]), CancellationToken.None)).ShouldBeTrue(damage);
+
+        download.IsInstalled.ShouldBeTrue(damage);
+        (await File.ReadAllBytesAsync(Path.Combine(Installed, "weights.gguf"))).ShouldBe(Weights);
+        (await File.ReadAllBytesAsync(Path.Combine(Installed, "detector.gguf"))).ShouldBe(Detector);
     }
 
     private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));

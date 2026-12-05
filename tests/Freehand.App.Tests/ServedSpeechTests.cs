@@ -31,6 +31,7 @@ public sealed class ServedSpeechTests
         Assert.True(hotkey.IsRunning);
         Assert.Equal(0, gpu.ActiveReservations);
         Assert.Equal(ModelResolver.GpuModel, served.Model);
+        Assert.False(served.GpuModelFailed);
         await DictateAsync(engine, hotkey);
         Assert.Equal(["Gpu words "], injector.Injected);
         Assert.Equal(0, cpu.Transcriptions);
@@ -82,6 +83,8 @@ public sealed class ServedSpeechTests
         { "speech-gpu-fallback-ModelUnverified", null },
         { "speech-gpu-fallback-InvalidDataException", new InvalidDataException("Worker reported NoDiscreteGpu") },
         { "speech-gpu-fallback-TimeoutException", new TimeoutException("Worker startup timed out") },
+        { "speech-gpu-fallback-IOException", new IOException("Worker disconnected") },
+        { "speech-gpu-fallback-Win32Exception", new System.ComponentModel.Win32Exception(5) },
     };
 
     [Theory]
@@ -103,10 +106,28 @@ public sealed class ServedSpeechTests
         Assert.True(hotkey.IsRunning);
         Assert.True(gpu.Disposed);
         Assert.Equal(ModelResolver.CpuModel, served.Model);
+        Assert.True(served.GpuModelFailed);
         cpu.Loaded.SetResult(true);
         await DictateAsync(engine, hotkey);
         Assert.Equal(["Cpu words "], injector.Injected);
         Assert.Equal(0, gpu.Transcriptions);
+    }
+
+    [Fact]
+    public async Task An_unexpected_GPU_load_error_is_not_mistaken_for_a_fallback()
+    {
+        var gpu = new ScriptedSession("gpu words");
+        var log = new List<string>();
+        await using var served = new ServedSpeech(new ScriptedSession("cpu words"), gpu, log.Add);
+        var armed = false;
+        gpu.Loaded.SetException(new InvalidOperationException("Unexpected"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => served.ServeAsync(() => armed = true, CancellationToken.None));
+
+        Assert.False(armed);
+        Assert.Empty(log);
+        Assert.False(served.GpuModelFailed);
+        Assert.Equal(0, gpu.ActiveReservations);
     }
 
     [Fact]
