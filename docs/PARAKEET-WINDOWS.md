@@ -61,7 +61,11 @@ penalty did not improve the selected configuration. See [PERFORMANCE.md](PERFORM
 for the measurements and their limits.
 
 Recordings are split into pieces of at most 15 seconds, favoring
-pauses scored over 200 ms. Completed pieces decode while capture continues. Release
+pauses scored over 200 ms. Completed pieces decode while capture continues. The model
+reads a long pause, or the end of a piece, as the end of a sentence. Pauses between words
+are shortened to half a second before decoding. After each cut, a bridge of two seconds
+on either side also decodes. Where it reads straight through the cut, the period ending
+the earlier piece is dropped. Release
 drains capture and finishes the tail before correcting and inserting the whole transcript.
 One retained recording supports retry without repeating delivery.
 

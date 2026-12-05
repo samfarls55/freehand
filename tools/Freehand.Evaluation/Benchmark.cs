@@ -228,19 +228,22 @@ internal static class Benchmark
         IReadOnlyList<DictionaryEntry> dictionary)
     {
         var observed = new ObservedTranscriber(speech);
+        // The engine's own transcript before correction: it calls the model for bridges between segments too.
+        var raw = string.Empty;
         var key = new ScriptedKey();
         var capture = new ReplayCapture(samples, realtime);
         var injector = new CountingInjector();
         var completed = new TaskCompletionSource<DictationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var engine = new DictationEngine(capture, key, observed, injector, () => dictionary,
-            options: new DictationOptions { MaxSegmentSeconds = options.MaxSegmentSeconds });
+            options: new DictationOptions { MaxSegmentSeconds = options.MaxSegmentSeconds },
+            recorded: (_, _, _, speechText, _) => raw = speechText);
         engine.Completed += (_, result) => completed.TrySetResult(result);
         key.Press();
         await capture.Ready.Task.WaitAsync(TimeSpan.FromMinutes(11)).ConfigureAwait(false);
         key.Release();
         var (result, failure) = await Program.WaitForCompletionAsync(engine, completed.Task, options.CompletionTimeout).ConfigureAwait(false);
         if (failure is null && result is not null && injector.Count != 1) failure = "wrong delivery count";
-        return new Replay(string.Join(' ', observed.Pieces), result?.Text ?? string.Empty, injector.Count,
+        return new Replay(raw, result?.Text ?? string.Empty, injector.Count,
             result?.ProcessingTime.TotalMilliseconds, failure);
     }
 

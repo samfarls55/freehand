@@ -27,7 +27,8 @@ public sealed class ProgressiveTranscriptionTests
         injector.Injected.ShouldBeEmpty();
         key.Release();
         await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
-        speech.Samples.Sum().ShouldBe(15 * AudioChunk.SampleRate + 640);
+        // Every sample once, plus a bridge of two seconds either side of the cut.
+        speech.Samples.Sum().ShouldBe(15 * AudioChunk.SampleRate + 640 + 2 * SpeechPauses.BridgeSideSamples);
         speech.Samples.ShouldAllBe(n => n <= 15 * AudioChunk.SampleRate);
         injector.Injected.ShouldHaveSingleItem().ShouldBe("Claude Code ");
         engine.LastResult!.AudioDuration.TotalSeconds.ShouldBe(15.04, 0.0001);
@@ -59,12 +60,54 @@ public sealed class ProgressiveTranscriptionTests
         injector.Injected.ShouldBeEmpty();
         key.Release();
         await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
-        speech.Samples.Count.ShouldBe(2);
-        speech.Audio.SelectMany(segment => segment.ToArray()).ShouldBe(audio.Concat(Tone(320)));
+        // Segment, the bridge across its cut once two seconds follow it, then the tail.
+        speech.Samples.Count.ShouldBe(3);
+        speech.Samples[1].ShouldBe(2 * SpeechPauses.BridgeSideSamples);
+        speech.Audio[0].ToArray().Concat(speech.Audio[2].ToArray()).ShouldBe(audio.Concat(Tone(320)));
         speech.Samples.ShouldAllBe(count => count <= 8 * AudioChunk.SampleRate);
         engine.LastResult!.AudioDuration.TotalSeconds.ShouldBe(10.02, 0.0001);
         completed.ShouldBe(1);
         injector.Injected.ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task A_cut_inside_a_sentence_loses_the_period_the_model_wrote_at_it()
+    {
+        var capture = new QueuedCapture();
+        // The model ends the first segment with a period; the bridge across the cut reads straight through.
+        var speech = new ObservedSpeech { Responses = new(["We had decided to.", "had decided to keep the", "Keep the doors."]) };
+        var key = new FakeHotkeySource();
+        var injector = new RecordingTextInjector();
+        await using var engine = new DictationEngine(capture, key, speech, injector, () => [],
+            options: new DictationOptions { MaxSegmentSeconds = 8 }, cleanupEnabled: () => false);
+        key.Press();
+        await capture.SendAndWaitAsync(Tone(10 * AudioChunk.SampleRate)).WaitAsync(TimeSpan.FromSeconds(2));
+        key.Release();
+        await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
+        speech.Samples[1].ShouldBe(2 * SpeechPauses.BridgeSideSamples);
+        injector.Injected.ShouldHaveSingleItem().ShouldBe("We had decided to keep the doors. ");
+    }
+
+    [Fact]
+    public async Task Release_soon_after_a_cut_bridges_it_with_the_audio_that_followed()
+    {
+        var capture = new QueuedCapture();
+        var speech = new ObservedSpeech();
+        var key = new FakeHotkeySource();
+        var injector = new RecordingTextInjector();
+        // A pause just before eight seconds places the cut there, under two seconds before release.
+        var audio = Tone(17 * AudioChunk.SampleRate / 2);
+        Array.Fill(audio, 0f, 38 * AudioChunk.SampleRate / 5, 2 * AudioChunk.SampleRate / 5);
+        await using var engine = new DictationEngine(capture, key, speech, injector, () => [],
+            options: new DictationOptions { MaxSegmentSeconds = 8 });
+        key.Press();
+        await capture.SendAndWaitAsync(audio).WaitAsync(TimeSpan.FromSeconds(2));
+        key.Release();
+        await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
+        // The bridge waited for release and took all of the tail, which is shorter than two seconds.
+        speech.Samples.Count.ShouldBe(3);
+        speech.Samples[2].ShouldBeLessThan(SpeechPauses.BridgeSideSamples);
+        speech.Samples[1].ShouldBe(SpeechPauses.BridgeSideSamples + speech.Samples[2]);
     }
 
     [Fact]
@@ -82,7 +125,8 @@ public sealed class ProgressiveTranscriptionTests
         key.Release();
         await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
         speech.Resets.ShouldBe(1);
-        speech.Samples.Skip(2).Sum().ShouldBe(31 * AudioChunk.SampleRate + 320);
+        // The replay decodes three segments and the two bridges between them.
+        speech.Samples.Skip(2).Sum().ShouldBe(31 * AudioChunk.SampleRate + 320 + 4 * SpeechPauses.BridgeSideSamples);
         injector.Injected.ShouldHaveSingleItem().ShouldBe("recovered recovered recovered ");
     }
 
@@ -131,7 +175,7 @@ public sealed class ProgressiveTranscriptionTests
         key.Press();
         capture.Send(Tone(17 * AudioChunk.SampleRate));
         await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
-        speech.Samples.Sum().ShouldBe(16 * AudioChunk.SampleRate);
+        speech.Samples.Sum().ShouldBe(16 * AudioChunk.SampleRate + 2 * SpeechPauses.BridgeSideSamples);
         injector.Injected.ShouldHaveSingleItem();
         engine.LastResult!.AudioDuration.ShouldBe(TimeSpan.FromSeconds(16));
     }
@@ -173,6 +217,7 @@ public sealed class ProgressiveTranscriptionTests
     {
         internal bool FailSecondSegment { get; init; }
         internal bool HoldInference { get; init; }
+        internal Queue<string>? Responses { get; init; }
         internal List<int> Samples { get; } = [];
         internal List<ReadOnlyMemory<float>> Audio { get; } = [];
         internal TaskCompletionSource FirstSegment { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -194,6 +239,7 @@ public sealed class ProgressiveTranscriptionTests
             FirstSegment.TrySetResult();
             if (HoldInference) await Task.Delay(Timeout.Infinite, cancellationToken);
             if (FailSecondSegment && Samples.Count == 2) { Failed.TrySetResult(); throw new IOException("Worker failed"); }
+            if (Responses is not null) return Responses.Dequeue();
             return FailSecondSegment ? Resets == 0 ? "stale" : "recovered" : Samples.Count == 1 ? "cloud" : "code";
         }
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
