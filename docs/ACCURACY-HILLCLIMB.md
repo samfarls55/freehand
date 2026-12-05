@@ -1,5 +1,50 @@
 # Accuracy hill climb
 
+## Own-voice speech model bake-off, December 4, 2026
+
+Spec #23, ticket #31. Every model ran through `scripts/benchmark.ps1` at build `b247bc3` on Sam's own-voice test set (tuning `manifest.json`, held-out `manifest-heldout.json`), with the frozen scorer `freehand-content-preserving-en-v1`, on AC power, with no dictionary unless stated. Reports live in ignored `artifacts/benchmark/` and omit text.
+
+### Tuning (tuning split only)
+
+Final-text accuracy on 119 spoken tuning clips (2,109 words) for each maximum segment length, from `-AccuracyOnly` sweeps. The CPU baseline at its shipped 15 seconds scored 93.98% (#30).
+
+| Segment | Qwen3-ASR 1.7B Q4_K_M | Qwen3-ASR 1.7B Q8_0 | Parakeet TDT 0.6B v2 Q8_0 |
+|---:|---:|---:|---:|
+| 6 s | 94.69% | 94.93% | 93.84% |
+| 7 s | 95.35% | 95.45% | |
+| 8 s | 95.59% | 95.92% | |
+| 9 s | 95.50% | 95.59% | 94.83% |
+| 15 s | 95.59% | 95.73% | 94.78% |
+| 20 s | | | 94.97% |
+| 30 s | 95.83% | 95.92% | 95.12% |
+| 60 s | | | 95.12% |
+
+Full tuning runs with the recording-speed phase (gated 95th percentile, delivery reserve 65 ms included):
+
+| Run | 10 s class | 30 s class | 60 s class | Memory gated | Result |
+|---|---:|---:|---:|---:|---|
+| Q4, 8 s | 489 ms | 585 ms | 570 ms | 588 MB | passes |
+| Q4, 9 s (#30) | 513 ms | 554 ms | 636 ms | 620 MB | fails 10 s |
+| Q8, 6 s | 578 ms | 531 ms | 627 ms | 585 MB | fails 10 s |
+| Q8, 7 s | 541 ms | 634 ms | 706 ms | 586 MB | fails 10 s |
+| Q8, 8 s | 548 ms | 660 ms | 658 ms | 585 MB | fails 10 s |
+| Parakeet v2, 30 s | 341 ms | 548 ms | 556 ms | 573 MB | passes |
+
+Longer segments help accuracy. On the Qwen models every clip of 10 seconds or less that fits in one segment decodes after release, so the 10-second class sets the limit. Q4 passes at 8 seconds and fails at 9. Q8 fails at every length tried; its 10-second results (541-578 ms) do not improve with shorter segments, so it keeps its most accurate length. Both Qwen models produced text on the silence clip `silence-03` at every setting; Parakeet v2 never did.
+
+The only decoder setting the manifests carry is the Qwen decoder context. It stays at 1024: it bounds decoder tokens, and 30-second segments, which need the most, scored best with it. Parakeet TDT has no decoder context.
+
+### Frozen settings
+
+Frozen and committed before any held-out run. Each gets exactly one held-out run.
+
+| Candidate | Maximum segment | Decoder context |
+|---|---:|---:|
+| Parakeet TDT 110M, CPU (shipped baseline, untuned) | 15 s | none |
+| Qwen3-ASR 1.7B Q4_K_M | 8 s | 1024 |
+| Qwen3-ASR 1.7B Q8_0 | 8 s | 1024 |
+| Parakeet TDT 0.6B v2 Q8_0 | 30 s | none |
+
 Development status, October 30, 2026. Frozen source `b270da9`, **Qwen3-ASR 1.7B Q4_K_M**, scored **2.7173% normalized WER on the main fresh LibriSpeech 400** and **5.7823% on the separate fresh FLEURS 50**. The unchanged scorer gives **3.0955% across all 450**, with zero operational failures. The secondary set missed 5%; the candidate does not establish under 5% across every dataset or Sam's conversational dictation. Its complete desktop performance run passed the provisional ready-state latency and system RAM limits. On those same 450 recordings, the CPU baseline scored 4.1658%: the candidate made 102 fewer errors, a 25.69% reduction (paired recording bootstrap 95% interval 16.21–34.91%).
 
 The working limits are **650,000,000 bytes of system RAM** and **700 ms from release to complete text receipt**. The new GPU policy applies that latency budget after the app reports ready; model startup is measured separately. The original fresh-worker 700 ms failure remains unresolved and recorded. These are provisional engineering limits: Wispr Flow has not been measured on this laptop, and Sam's microphone accuracy is unmeasured. See the [accuracy plan](DICTATION-ACCURACY-PLAN.md).
