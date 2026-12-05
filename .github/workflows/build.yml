@@ -109,10 +109,16 @@ jobs:
           dotnet tool run dotnet-coverage collect --settings .config/coverage.xml $lifecycleCommand -f xml -o artifacts/coverage/dotnet-lifecycle.xml
           if ($LASTEXITCODE -ne 0) { throw 'Covered desktop lifecycle failed.' }
           # A damaged GPU model in the data profile exercises the fallback to the CPU model without GPU hardware.
+          # Every file has its pinned size, so the model counts as installed, but the wrong bytes fail verification at load.
           $env:FREEHAND_DATA_DIRECTORY = Join-Path $PWD 'artifacts/coverage-gpu-unavailable'
           $damagedGpuModel = Join-Path $env:FREEHAND_DATA_DIRECTORY 'models/qwen3-asr-1.7b'
           New-Item -ItemType Directory -Force -Path $damagedGpuModel | Out-Null
-          Set-Content -LiteralPath (Join-Path $damagedGpuModel 'qwen3-asr-1.7b-q4.gguf') -Value 'damaged'
+          $gpuManifest = Get-Content -LiteralPath packaging/accuracy-model-manifest.json -Raw | ConvertFrom-Json
+          foreach ($asset in $gpuManifest.Files) {
+            $file = [IO.File]::Create((Join-Path $damagedGpuModel $asset.Name))
+            $file.SetLength($asset.Size)
+            $file.Dispose()
+          }
           dotnet tool run dotnet-coverage collect --settings .config/coverage.xml $lifecycleCommand -f xml -o artifacts/coverage/dotnet-gpu-unavailable.xml
           if ($LASTEXITCODE -ne 0) { throw 'Covered GPU-fallback lifecycle failed.' }
           Remove-Item Env:FREEHAND_DATA_DIRECTORY
