@@ -19,10 +19,13 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     private readonly Task _verification;
     private readonly CancellationTokenSource _lifetime = new();
     private Task _readinessTask = Task.CompletedTask;
-    private bool _preparingSpeech = ModelResolver.UsesAcceleratedModel;
+    private bool _preparingSpeech;
     private bool _residentPrepared;
     private string? _preparationError;
     private readonly HttpClient _updateHttp = new() { Timeout = TimeSpan.FromMinutes(15) };
+    // The GPU model is over a gigabyte; the download is bounded by cancellation, not a timeout.
+    private readonly HttpClient _modelHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private bool _gpuInstallPending;
     private bool _installingUpdate;
     /// <summary>Update checks are available only in the normal installed copy.</summary>
     public UpdateService? Updates { get; }
@@ -33,7 +36,13 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     internal TimeSpan ReadinessTime { get; private set; }
     internal BenchmarkWorkerLauncher? BenchmarkWorkers { get; }
     internal bool IsPreparingSpeech => _preparingSpeech;
-    internal bool IsDictationReady => !ModelResolver.UsesAcceleratedModel || _residentPrepared && Speech?.IsReady == true;
+    internal bool IsDictationReady => !UsesGpuModel || _residentPrepared && Speech?.IsReady == true;
+    /// <summary>Whether the GPU model is served. The CPU model is served otherwise, and after a failed GPU load.</summary>
+    internal bool UsesGpuModel => _served?.UsesGpu == true;
+    /// <summary>Whether the installed GPU model failed to load this session, so the CPU model is served.</summary>
+    internal bool GpuModelFailed => _served?.GpuModelFailed == true;
+    /// <summary>The served speech model.</summary>
+    internal ModelManifest SpeechModel => _served?.Model ?? ModelResolver.CpuModel;
     internal string? PreparationError => _preparationError;
     /// <summary>Saved preferences.</summary>
     public AppSettings Settings { get; }
@@ -45,9 +54,14 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     public TuningArchive Tuning { get; } = new(TuningArchive.DefaultDirectory);
     /// <summary>Dictation orchestration.</summary>
     public DictationEngine? Engine { get; }
-    /// <summary>App-owned speech worker.</summary>
-    public SpeechWorkerClient? Speech { get; }
-    /// <summary>Installed model resolution and verification.</summary>
+    private readonly ServedSpeech? _served;
+    private ModelResolver? _gpuModels;
+    private readonly IWorkerLauncher? _launcher;
+    /// <summary>The GPU model download Settings offers on a discrete GPU while the model is absent.</summary>
+    internal GpuModelDownload? GpuDownload { get; }
+    /// <summary>The served model's app-owned speech worker.</summary>
+    public SpeechWorkerClient? Speech => _served?.Active as SpeechWorkerClient;
+    /// <summary>The CPU model's resolution and verification, including a custom model folder.</summary>
     public ModelResolver Models { get; }
     /// <summary>Bounded local diagnostics.</summary>
     public DiagnosticLog Logs { get; }
@@ -70,7 +84,7 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
         Logs = new DiagnosticLog(Path.Combine(Path.GetDirectoryName(AppSettings.DefaultPath)!, "logs"));
         var version = typeof(Composition).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion;
-        Logs.Write(Guid.Empty, "app-" + version + "-model-" + ModelResolver.Version);
+        Logs.Write(Guid.Empty, "app-" + version);
         Updates = CreateUpdates();
         if (Updates is not null) Updates.Changed += OnUpdatesChanged;
         var capture = PlatformFactory.CreateAudioCapture();
@@ -82,12 +96,22 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
         {
             if (Environment.GetCommandLineArgs().Contains("--desktop-delivery-benchmark", StringComparer.Ordinal))
                 launcher = BenchmarkWorkers = new BenchmarkWorkerLauncher(launcher);
-            Speech = new SpeechWorkerClient(launcher, Models, new WorkerOptions { PrepareWhileActive = ModelResolver.UsesAcceleratedModel },
-                reportFailure: (request, reason) => Logs.Write(request, "worker-" + reason));
-            Speech.SetIdleTimeout(ModelResolver.UsesAcceleratedModel ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(_applied.IdleModelMinutes));
-            Engine = new DictationEngine(capture, hotkey, Speech, injector, () => Dictionary.Entries,
+            _launcher = launcher;
+            // The GPU model is downloaded into the data profile, never shipped in the installer. When it
+            // is there, the worker tries it first: the load verifies its files and checks for a discrete
+            // Vulkan GPU.
+            var install = ServedSpeech.GpuInstall;
+            _served = new ServedSpeech(new SpeechWorkerClient(launcher, Models, reportFailure: ReportWorkerFailure),
+                install.IsInstalled ? CreateGpuSpeech() : null, reason => Logs.Write(Guid.Empty, reason));
+            GpuDownload = new GpuModelDownload(install, _modelHttp,
+                install.IsInstalled ? Task.FromResult(false) : Task.Run(PlatformFactory.HasDiscreteGpu, CancellationToken.None),
+                () => { _gpuInstallPending = true; QueuePreferences(); return Task.CompletedTask; },
+                reason => Logs.Write(Guid.Empty, reason));
+            _served.SetIdleTimeout(TimeSpan.FromMinutes(_applied.IdleModelMinutes));
+            _preparingSpeech = _served.UsesGpu;
+            Engine = new DictationEngine(capture, hotkey, _served, injector, () => Dictionary.Entries,
                 injectEnabled: () => _applied.InjectText, foreground: desktop, log: Logs,
-                options: new DictationOptions { MaxSegmentSeconds = ModelResolver.PreferredMaxSegmentSeconds },
+                options: new DictationOptions { MaxSegmentSeconds = _served.Model.PreferredMaxSegmentSeconds },
                 cleanupEnabled: () => _applied.CleanupEnabled,
                 recorded: (id, at, audio, speechText, text) =>
                 {
@@ -97,7 +121,7 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
             Engine.Changed += OnEngineChanged;
             // Load the cleanup model off the UI thread now, so the first dictation does not wait for it.
             if (_applied.CleanupEnabled) _ = Task.Run(() => CleanupTagger.Bundled, CancellationToken.None);
-            Speech.Changed += (_, _) => { Logs.Write(Guid.Empty, "model-" + Speech.State); Changed?.Invoke(this, EventArgs.Empty); };
+            _served.Changed += (_, _) => { Logs.Write(Guid.Empty, "model-" + _served.State); Changed?.Invoke(this, EventArgs.Empty); };
         }
         else
         {
@@ -110,7 +134,16 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
         if (desktop is not null) desktop.ReadinessInvalidated += OnReadinessInvalidated;
         _verification = VerifyModelAsync();
     }
-    /// <summary>Builds composition; Start prepares the resident GPU model before arming dictation.</summary>
+    private void ReportWorkerFailure(Guid request, string reason) => Logs.Write(request, "worker-" + reason);
+    private SpeechWorkerClient CreateGpuSpeech()
+    {
+        _gpuModels = ServedSpeech.GpuInstall.CreateResolver();
+        var gpu = new SpeechWorkerClient(_launcher!, _gpuModels, new WorkerOptions { PrepareWhileActive = true },
+            reportFailure: ReportWorkerFailure);
+        gpu.SetIdleTimeout(Timeout.InfiniteTimeSpan);
+        return gpu;
+    }
+    /// <summary>Builds composition; Start loads the GPU model, when it is served, before arming dictation.</summary>
     public static Composition Create(IDesktopIntegration? desktop = null) => new(desktop);
 
     /// <inheritdoc />
@@ -118,7 +151,7 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     {
         if (Engine is null) return null;
         await _readinessTask.WaitAsync(cancellationToken).ConfigureAwait(false);
-        if (ModelResolver.UsesAcceleratedModel && !IsDictationReady) return null;
+        if (UsesGpuModel && !IsDictationReady) return null;
         IReadOnlyList<int>? keys = null;
         try
         {
@@ -131,7 +164,7 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
         }
         finally
         {
-            if (_pendingPreferences || _refreshPending) QueuePreferences();
+            if (PreferencesPending) QueuePreferences();
             Changed?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -142,7 +175,7 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     /// <summary>Arms application services, independently of any window.</summary>
     public void Start()
     {
-        if (ModelResolver.UsesAcceleratedModel) _readinessTask = PrepareResidentReadinessAsync(verifyModel: false);
+        if (UsesGpuModel) _readinessTask = PrepareResidentReadinessAsync();
         else ArmDictation();
         try { Desktop?.SetLoginStartup(_applied.StartAtLogin); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -157,6 +190,9 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
         lock (_preferencesSync)
         {
             if (_disposed) return false;
+            // The served model is settled here, so its segment length applies from the first dictation.
+            Engine?.SetMaxSegmentSeconds(SpeechModel.PreferredMaxSegmentSeconds);
+            Logs.Write(Guid.Empty, "speech-model-" + SpeechModel.Version);
             var ready = Engine?.Start() ?? false;
             ReadinessTime = System.Diagnostics.Stopwatch.GetElapsedTime(Program.LaunchedAt);
             Logs.Write(Guid.Empty, ready ? "hotkey-ready" : "hotkey-failed", ReadinessTime);
@@ -165,26 +201,24 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     }
     internal async Task RefreshReadinessAsync()
     {
-        if (!ModelResolver.UsesAcceleratedModel) { Engine?.RefreshReadiness(); return; }
+        if (!UsesGpuModel) { Engine?.RefreshReadiness(); return; }
         if (!_readinessTask.IsCompleted || _disposed || _preparingSpeech) return;
-        _readinessTask = PrepareResidentReadinessAsync(verifyModel: true);
+        _readinessTask = PrepareResidentReadinessAsync();
         await _readinessTask.ConfigureAwait(false);
     }
-    private async Task PrepareResidentReadinessAsync(bool verifyModel)
+    private async Task PrepareResidentReadinessAsync()
     {
         _preparingSpeech = true; _residentPrepared = false; _preparationError = null;
         _hotkey?.StopListening();
         Changed?.Invoke(this, EventArgs.Empty);
         try
         {
-            if (verifyModel) await Models.VerifyAsync(_lifetime.Token).ConfigureAwait(false);
-            else await _verification.ConfigureAwait(false);
-            if (!Models.IsVerified || Speech is null)
+            if (_served is null)
             {
-                _preparationError = Models.Error ?? "Speech is unavailable. Open Settings to repair it.";
+                _preparationError = "Speech is unavailable. Open Settings to repair it.";
                 return;
             }
-            _residentPrepared = await ResidentSpeechPreparation.PrepareAsync(Speech, ArmDictation, _lifetime.Token).ConfigureAwait(false);
+            _residentPrepared = await _served.ServeAsync(ArmDictation, _lifetime.Token).ConfigureAwait(false);
             if (!_residentPrepared && !_disposed) _preparationError = "Speech could not start. Choose Retry.";
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
@@ -254,8 +288,9 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     private void OnEngineChanged(object? sender, EventArgs e)
     {
         Changed?.Invoke(this, EventArgs.Empty);
-        if (CanApplyPreferences && (_pendingPreferences || _refreshPending)) QueuePreferences();
+        if (CanApplyPreferences && PreferencesPending) QueuePreferences();
     }
+    private bool PreferencesPending => _pendingPreferences || _refreshPending || _gpuInstallPending;
     private bool CanApplyPreferences => Engine is null || Engine.State is DictationState.Idle or DictationState.AwaitingRetry;
     private void OnSettingsChanged(object? sender, EventArgs e) { _pendingPreferences = true; if (CanApplyPreferences) QueuePreferences(); }
     private void OnReadinessInvalidated(object? sender, EventArgs e) { _refreshPending = true; Logs.Write(Guid.Empty, "readiness-invalidated"); if (CanApplyPreferences) QueuePreferences(); }
@@ -283,14 +318,12 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
             var refreshReadiness = _refreshPending;
             if (Engine.State == DictationState.AwaitingRetry)
             {
-                // Repair the model selection without discarding audio or changing the job's other preferences.
+                // Repair the CPU model folder without discarding audio or changing the job's other preferences.
                 if (modelChanged)
                 {
-                    if (ModelResolver.UsesAcceleratedModel) { _residentPrepared = false; _preparingSpeech = true; _hotkey?.StopListening(); }
-                    await Speech!.ResetAsync(CancellationToken.None).ConfigureAwait(false);
+                    await _served!.Cpu.ResetAsync(CancellationToken.None).ConfigureAwait(false);
                     Models.Select(requested.ModelDirectory);
                     await Models.VerifyAsync(_lifetime.Token).ConfigureAwait(false);
-                    if (ModelResolver.UsesAcceleratedModel) await PrepareResidentReadinessAsync(verifyModel: false).ConfigureAwait(false);
                     _applied = _applied with { ModelDirectory = requested.ModelDirectory };
                     Changed?.Invoke(this, EventArgs.Empty);
                 }
@@ -301,7 +334,7 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
                 var replacement = PlatformFactory.CreateHotkeySource(requested.DictationKeys);
                 if (replacement is null || !Engine.ReplaceHotkey(replacement))
                 {
-                    if (ModelResolver.UsesAcceleratedModel && !IsDictationReady) _hotkey?.StopListening();
+                    if (UsesGpuModel && !IsDictationReady) _hotkey?.StopListening();
                     Settings.TryUpdate(requested with { PushToTalkKey = _applied.PushToTalkKey, PushToTalkKeys = _applied.PushToTalkKeys });
                     return;
                 }
@@ -309,25 +342,30 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
             }
             if (modelChanged)
             {
-                if (ModelResolver.UsesAcceleratedModel) { _residentPrepared = false; _preparingSpeech = true; _hotkey?.StopListening(); }
-                await Speech!.ResetAsync(CancellationToken.None).ConfigureAwait(false);
+                await _served!.Cpu.ResetAsync(CancellationToken.None).ConfigureAwait(false);
                 Models.Select(requested.ModelDirectory);
                 await Models.VerifyAsync(_lifetime.Token).ConfigureAwait(false);
             }
-            Speech!.SetIdleTimeout(ModelResolver.UsesAcceleratedModel ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(requested.IdleModelMinutes));
+            if (_gpuInstallPending)
+            {
+                // A verified download is served from the next dictation; the readiness step below loads it.
+                _gpuInstallPending = false;
+                await _served!.InstallAsync(CreateGpuSpeech(), CancellationToken.None).ConfigureAwait(false);
+            }
+            _served!.SetIdleTimeout(TimeSpan.FromMinutes(requested.IdleModelMinutes));
             Desktop?.SetLoginStartup(requested.StartAtLogin);
             _applied = requested; _pendingPreferences = false;
             if (_refreshPending)
             {
                 _refreshPending = false;
-                if (!ModelResolver.UsesAcceleratedModel)
+                if (!UsesGpuModel)
                 {
                     Engine.RefreshReadiness();
-                    if (Speech.State is ModelState.Failed or ModelState.Unloaded) await Speech.ResetAsync(CancellationToken.None).ConfigureAwait(false);
+                    if (_served.State is ModelState.Failed or ModelState.Unloaded) await _served.ResetAsync(CancellationToken.None).ConfigureAwait(false);
                 }
             }
-            if (ModelResolver.UsesAcceleratedModel && (modelChanged || refreshReadiness || !IsDictationReady))
-                await PrepareResidentReadinessAsync(verifyModel: !modelChanged).ConfigureAwait(false);
+            if (UsesGpuModel && (refreshReadiness || !IsDictationReady))
+                await PrepareResidentReadinessAsync().ConfigureAwait(false);
             Changed?.Invoke(this, EventArgs.Empty);
             }).ConfigureAwait(false);
         }
@@ -344,13 +382,14 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
         Settings.Changed -= OnSettingsChanged;
         if (Updates is not null) { Updates.Changed -= OnUpdatesChanged; await Updates.DisposeAsync().ConfigureAwait(false); }
         _updateHttp.Dispose();
+        GpuDownload?.Cancel();
         if (Desktop is not null) Desktop.ReadinessInvalidated -= OnReadinessInvalidated;
         await preferences.ConfigureAwait(false);
         await _readinessTask.ConfigureAwait(false);
         await _verification.ConfigureAwait(false);
         if (Engine is not null) { Engine.Changed -= OnEngineChanged; await Task.Run(async () => await Engine.DisposeAsync().ConfigureAwait(false), CancellationToken.None).ConfigureAwait(false); }
         BenchmarkWorkers?.Dispose();
-        Models.Dispose(); _preferencesGate.Dispose();
+        Models.Dispose(); _gpuModels?.Dispose(); _preferencesGate.Dispose(); _modelHttp.Dispose();
         await Logs.DisposeAsync().ConfigureAwait(false);
         _lifetime.Dispose();
     }

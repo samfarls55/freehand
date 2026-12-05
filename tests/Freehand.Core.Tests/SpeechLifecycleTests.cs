@@ -30,6 +30,30 @@ public sealed class SpeechLifecycleTests
     }
 
     [Fact]
+    public async Task The_worker_is_told_which_model_to_load()
+    {
+        var launcher = new PipeWorkerLauncher();
+        var candidate = new ModelManifest("candidate/1", "candidate", 128, [new ModelAsset("candidate.gguf", 1, new string('0', 64))], Runtime: "vulkan");
+        await using var client = new SpeechWorkerClient(launcher, new VerifiedAssets(candidate));
+
+        (await client.LoadAsync(CancellationToken.None)).ShouldBeTrue();
+
+        launcher.LoadedModel.ShouldBe("candidate/1");
+    }
+
+    [Fact]
+    public async Task A_gpu_model_without_a_discrete_gpu_fails_to_load_with_a_clear_reason()
+    {
+        var launcher = new PipeWorkerLauncher { LoadFailure = "NoDiscreteGpu" };
+        await using var client = Client(launcher);
+
+        var error = await Should.ThrowAsync<InvalidDataException>(() => client.LoadAsync(CancellationToken.None).AsTask());
+
+        error.Message.ShouldBe("This speech model needs a discrete Vulkan GPU, and none was found. It never runs on the CPU.");
+        client.State.ShouldBe(ModelState.Failed);
+    }
+
+    [Fact]
     public async Task Dictionary_bias_reaches_the_worker_and_is_scoped_to_each_request()
     {
         var launcher = new PipeWorkerLauncher();
@@ -344,8 +368,9 @@ public sealed class SpeechLifecycleTests
             PrepareWhileActive = true, IdleTimeout = Timeout.InfiniteTimeSpan, StartupTimeout = TimeSpan.FromSeconds(2),
             ShutdownTimeout = shutdown ?? TimeSpan.FromSeconds(5), InferenceTimeout = TimeSpan.FromSeconds(5),
         }, time);
-    private sealed class VerifiedAssets : IModelAssets
+    private sealed class VerifiedAssets(ModelManifest? manifest = null) : IModelAssets
     {
+        public ModelManifest Manifest { get; } = manifest ?? ModelResolver.CpuModel;
         public string ResolvedDirectory => Path.GetTempPath();
         public Task<bool> VerifyAsync(CancellationToken cancellationToken, bool force = false) => Task.FromResult(true);
     }
@@ -406,6 +431,8 @@ public sealed class SpeechLifecycleTests
         internal bool HangPreparation { get; init; }
         internal string PreparationReplyKind { get; init; } = "prepared";
         internal string? InferenceFailure { get; init; }
+        internal string? LoadFailure { get; init; }
+        internal string? LoadedModel { get; private set; }
         internal int Preparations;
         internal int Launches { get; private set; }
         internal int LiveWorkers;
@@ -445,7 +472,8 @@ public sealed class SpeechLifecycleTests
                             var message = request.RootElement;
                             var requestId = message.GetProperty("RequestId").GetGuid();
                             var kind = message.GetProperty("Kind").GetString();
-                            if (kind == "load") await WriteAsync(pipe, requestId, "ready", null, 0, _stop.Token);
+                            if (kind == "load") owner.LoadedModel = message.GetProperty("Model").GetProperty("Version").GetString();
+                            if (kind == "load") await WriteAsync(pipe, requestId, owner.LoadFailure is null ? "ready" : "error", owner.LoadFailure, 0, _stop.Token);
                             else if (kind == "prepare")
                             {
                                 Interlocked.Increment(ref owner.Preparations);

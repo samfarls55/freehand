@@ -7,6 +7,9 @@ param(
     [switch]$Benchmark
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
+if (-not $BuildOnly -and $env:FREEHAND_DESKTOP_TESTS -ne '1') {
+    throw 'This script opens windows on the desktop. Use -BuildOnly, or set FREEHAND_DESKTOP_TESTS=1 to run it.'
+}
 $dotnetPath = Resolve-FreehandDotnet $Dotnet
 $modelManifest = Get-Content (Join-Path $projectRoot 'packaging/accuracy-model-manifest.json') -Raw | ConvertFrom-Json
 $runtimeManifest = Get-Content (Join-Path $projectRoot 'packaging/accuracy-runtime-manifest.json') -Raw | ConvertFrom-Json
@@ -38,13 +41,7 @@ foreach ($asset in $modelManifest.Files) {
         throw "Accuracy model checksum failed: $($asset.Name)"
     }
 }
-if (-not $RuntimeSource) {
-    $RuntimeSource = Join-Path $projectRoot 'artifacts/native-cache/transcribe-0.4.1-freehand-read2'
-    & (Join-Path $projectRoot 'tools/Freehand.Native/prepare.ps1') -OutputDirectory $RuntimeSource
-} else {
-    & (Join-Path $projectRoot 'tools/Freehand.Native/prepare.ps1') -OutputDirectory $RuntimeSource -VerifyOnly
-}
-$runtimeDirectory = (Resolve-Path -LiteralPath $RuntimeSource).Path
+$runtimeDirectory = Initialize-FreehandNativeRuntime $RuntimeSource
 # The SDK can reuse composite component images after switching publish modes.
 # Regenerate them so every image matches this noncomposite publish.
 $appIntermediate = [IO.Path]::GetFullPath((Join-Path $projectRoot 'src/Freehand.App/obj')) + [IO.Path]::DirectorySeparatorChar
@@ -95,7 +92,14 @@ foreach ($library in $assets.libraries.GetEnumerator()) {
     }
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'packaging/accuracy-NOTICES.txt') -Destination (Join-Path $publishDirectory 'THIRD-PARTY-NOTICES.txt') -Force
-$modelTarget = Join-Path $publishDirectory ('models/' + $modelManifest.DirectoryName)
+# The app serves the GPU model from the data profile and keeps the bundled CPU model as its fallback.
+$cpuManifest = Get-Content (Join-Path $projectRoot 'packaging/model-manifest.json') -Raw | ConvertFrom-Json
+$cpuModel = Find-FreehandModelDirectory $null
+if (-not $cpuModel) { throw 'The CPU model was not found. Run scripts/build-release.ps1 once to cache it.' }
+$cpuTarget = Join-Path $publishDirectory ('models/' + $cpuManifest.DirectoryName)
+New-Item -ItemType Directory -Force -Path $cpuTarget | Out-Null
+foreach ($asset in $cpuManifest.Files) { Copy-Item -LiteralPath (Join-Path $cpuModel $asset.Name) -Destination $cpuTarget -Force }
+$modelTarget = Join-Path $dataDirectory ('models/' + $modelManifest.DirectoryName)
 New-Item -ItemType Directory -Force -Path $modelTarget | Out-Null
 foreach ($asset in $modelManifest.Files) {
     $destination = Join-Path $modelTarget $asset.Name
@@ -121,14 +125,13 @@ Copy-Item -LiteralPath $fixtureCache -Destination $fixture -Force
 if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ine '59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e') { throw 'Fixture checksum failed.' }
 $settingsPath = Join-Path $dataDirectory 'settings.json'
 $settings = if (Test-Path -LiteralPath $settingsPath) { Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json -AsHashtable } else { @{} }
-$settings.ModelDirectory = $modelTarget
+$settings.Remove('ModelDirectory')
 $settings.StartAtLogin = $false
 $settings | ConvertTo-Json | Set-Content -LiteralPath $settingsPath
 $executable = Join-Path $publishDirectory 'Freehand.App.exe'
 @"
 @echo off
 set "FREEHAND_DATA_DIRECTORY=$dataDirectory"
-set "FREEHAND_MODEL_PROFILE=accuracy-vulkan"
 set "GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1"
 set "GGML_VK_DISABLE_COOPMAT2=1"
 set "GGML_VK_VISIBLE_DEVICES="
@@ -139,7 +142,6 @@ function New-AccuracyProcess {
     $start.UseShellExecute = $false
     $start.WorkingDirectory = $publishDirectory
     $start.Environment['FREEHAND_DATA_DIRECTORY'] = $dataDirectory
-    $start.Environment['FREEHAND_MODEL_PROFILE'] = 'accuracy-vulkan'
     $start.Environment['GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM'] = '1'
     $start.Environment['GGML_VK_DISABLE_COOPMAT2'] = '1'
     $start.Environment.Remove('GGML_VK_VISIBLE_DEVICES') | Out-Null
@@ -148,6 +150,7 @@ function New-AccuracyProcess {
 $selftest = New-AccuracyProcess
 $selftest.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
 $selftest.ArgumentList.Add('--selftest')
+$selftest.ArgumentList.Add('--gpu-model')
 $check = [Diagnostics.Process]::Start($selftest)
 $check.WaitForExit()
 if ($check.ExitCode -ne 0) { throw "Accuracy preview self-test failed: $($check.ExitCode)" }

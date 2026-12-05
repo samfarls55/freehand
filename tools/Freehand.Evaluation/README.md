@@ -4,6 +4,117 @@ This tool runs the real `DictationEngine` and the selected application's native
 speech worker. Capture replays a WAV file and injection counts delivery calls.
 It does not record a microphone, own the global hotkey, or type into another app.
 
+## Headless benchmark
+
+One command measures accuracy on the own-voice test set that `tools/Freehand.Recorder`
+writes to `%LOCALAPPDATA%\Freehand\test-set`:
+
+```powershell
+pwsh -File scripts/benchmark.ps1                 # tuning clips
+pwsh -File scripts/benchmark.ps1 -Split held-out # or all
+```
+
+It builds this checkout's app and evaluator, finds the pinned CPU model, and replays the
+split faster than real time through the real engine and the app's speech worker. It creates
+no window or tray icon, claims no single-instance lock, arms no key, and never touches the
+clipboard, `SendInput` or the microphone. The worker uses a data directory inside the run
+folder, so the installed Freehand can keep running.
+
+Final delivered text is scored against `cleanedReference` when a clip has one, otherwise
+against `reference`. Raw recognition is scored against the verbatim `reference`. Both use the
+frozen scorer below, run from an owned virtual environment in `artifacts/scorer-env` with the
+pinned packages. The script rebuilds it when `requirements-normalization.txt` changes and runs
+the scorer's self-test before every benchmark. Silence clips (empty reference) are kept out of
+the word error rate; any text they produce is a failure.
+
+The console shows accuracy per category and overall, with pass or fail against 0.995. The
+JSON report goes to ignored `artifacts/benchmark/<time>-<split>/report.json` and omits text
+unless `-IncludeText` is given. The exit code is non-zero when the accuracy gate fails or any
+clip errors. Use `-TestSet`, `-App`, `-ModelSource` or `-Dotnet` to override the defaults.
+
+After the accuracy phase the benchmark replays clips at recording speed, so segments decode
+during recording as in real use, with the speech worker already loaded. The default subset is
+every spoken clip over 10 seconds plus the 30 longest shorter clips, which keeps the whole run
+near 15 minutes. `-Full` replays every spoken clip at recording speed.
+
+- **Latency** is push-to-talk release to the complete transcript reaching delivery. A clip
+  belongs to the smallest class that holds it: up to 10, 30 or 60 seconds. Each class reports
+  the median, the 95th percentile by nearest rank and the slowest trial, and gates the 95th
+  percentile plus the delivery reserve at 500, 1000 and 1500 ms. Longer clips are reported only.
+- **Memory** is the highest simultaneous sum of speech worker working sets and shared GPU memory,
+  sampled every 10 ms from before the model loads to the end of the run, plus the interface
+  allowance, gated at 700,000,000 bytes. The allowance stands in for the whole desktop
+  process, so the benchmark's own process is reported and not added. When it peaks above the
+  allowance, the report warns without gating: the engine's memory may have grown. Dedicated VRAM and private
+  commit are reported and never gated. GPU gauges come from the app's PDH reader. Missing GPU
+  telemetry while a GPU model is active fails the memory gate.
+
+The paste and the desktop interface can't be measured without a window. Their reserves live in
+[`reserves.json`](reserves.json) with the date, build and runs that produced them. Recalibrate
+them with one desktop delivery benchmark run when delivery or the desktop interface changes.
+The exit code is non-zero when any gate fails.
+
+The report records the conditions of the run: the app's build, the speech model with its
+profile, segment length and decoder setting, the GPU (from `nvidia-smi`), AC or battery power,
+and whether another Freehand process was running when it started. On battery, latency gates
+are marked not counted and don't fail the run, because a laptop GPU slows down on battery.
+
+To see whether a change helped or hurt, pass an earlier report:
+
+```powershell
+pwsh -File scripts/benchmark.ps1 -Compare artifacts/benchmark/<time>-tuning/report.json
+```
+
+The console and the JSON `Comparison` then show the earlier value, the new value, the change
+and better, worse or same for every gate both reports carry (overall accuracy, each latency
+class, memory) and for accuracy in each category. A report from a different split or a
+different test set (its manifest hashes differ) is refused before any clip is replayed, with
+exit code 2.
+
+### Candidate speech models
+
+`-Candidate` picks the speech model, so a bake-off needs no code changes between runs:
+
+| Candidate | Manifest | Runtime |
+|---|---|---|
+| `parakeet-tdt-110m-cpu` (default) | `packaging/model-manifest.json` | sherpa-onnx, CPU |
+| `qwen3-asr-1.7b-q4` | `packaging/accuracy-model-manifest.json` | transcribe.cpp, Vulkan |
+| `qwen3-asr-1.7b-q8` | `packaging/candidates/qwen3-asr-1.7b-q8.json` | transcribe.cpp, Vulkan |
+| `parakeet-tdt-0.6b-v2-q8` | `packaging/candidates/parakeet-tdt-0.6b-v2-q8.json` | transcribe.cpp, Vulkan |
+
+```powershell
+pwsh -File scripts/benchmark.ps1 -Candidate qwen3-asr-1.7b-q8 -MaxSegmentSeconds 20
+pwsh -File scripts/benchmark.ps1 -Candidate qwen3-asr-1.7b-q8 -Dictionary "$env:LOCALAPPDATA/Freehand/dictionary.txt"
+```
+
+Each manifest pins its files by source repository, revision, exact size and SHA-256, and names
+its license and notice files. A GPU candidate downloads its files once into the ignored
+`artifacts/model-cache/<DirectoryName>`, checks every size and hash, and copies the license and
+notice files beside them. It runs on this checkout's build with the pinned transcribe.cpp
+runtime from `tools/Freehand.Native` (built once with Git, CMake, Ninja and the VS C++ Build
+Tools, then verified each run; `-RuntimeSource` names an existing cache) and the same
+`GGML_VK_*` settings as the GPU accuracy profile. Without a discrete Vulkan GPU the run stops
+with that message before any clip is replayed. It never runs on the CPU.
+
+For setting sweeps on the tuning split, `-AccuracyOnly` skips the replay at recording speed,
+so no latency class is gated. Confirm the chosen settings with one full run before freezing them.
+
+To test whether a candidate beats a baseline on the same clips, run a paired clip bootstrap of
+final-text errors on their two reports:
+
+```powershell
+dotnet tools/Freehand.Evaluation/bin/Release/net10.0/Freehand.Evaluation.dll bootstrap BASELINE.json CANDIDATE.json --seed 20261030 --resamples 10000
+```
+
+It prints the errors removed per reference word, its 95% interval (2.5th and 97.5th
+percentiles by nearest rank), whether the interval excludes zero, and the seed and resample count.
+Silence clips are left out. Reports that score different clips are refused.
+
+`-MaxSegmentSeconds` (1-60) overrides the manifest's segment length. `-Dictionary` applies a
+dictionary file's terms as bias and its corrections, as the app does; without it the run has no
+dictionary. The report records the candidate, its segment length and the dictionary file's
+path, SHA-256 and entry count, so runs with bias on and off compare on the same clips.
+
 Prepare 60 public English read-speech clips with pinned source and audio hashes:
 
 ```powershell

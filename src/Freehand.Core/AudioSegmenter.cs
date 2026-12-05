@@ -33,6 +33,9 @@ public static class AudioSegmenter
     /// </summary>
     public const int MaxSegmentSeconds = 15;
 
+    /// <summary>The longest segment a speech worker accepts, in seconds.</summary>
+    public const int SegmentCeilingSeconds = 60;
+
     /// <summary>
     /// How far back from the cut point to look for a quiet moment. A cut is placed at the
     /// lowest-energy window found here, so it lands in a pause rather than mid-word.

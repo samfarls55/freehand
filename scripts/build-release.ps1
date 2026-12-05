@@ -1,7 +1,9 @@
 #Requires -Version 7.0
 param(
     [string]$Dotnet,
-    [string]$ModelSource
+    [string]$ModelSource,
+    # A verified transcribe.cpp runtime cache. By default it is prepared under artifacts/native-cache.
+    [string]$RuntimeSource
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
 $Dotnet = Resolve-FreehandDotnet $Dotnet
@@ -44,6 +46,9 @@ foreach ($asset in $manifest.Files) {
     $destination = Join-Path $modelCache $asset.Name
     if ((Get-Item -LiteralPath $destination).Length -ne $asset.Size -or (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ne $asset.Sha256) { throw "Model verification failed: $($asset.Name)" }
 }
+# The GPU speech runtime ships in the installer. The GPU model does not: Settings downloads it.
+$runtimeManifest = Get-Content -LiteralPath packaging/accuracy-runtime-manifest.json -Raw | ConvertFrom-Json
+$RuntimeSource = Initialize-FreehandNativeRuntime $RuntimeSource
 foreach ($directory in @($publish, $compiler, $release)) {
     $resolved = [IO.Path]::GetFullPath($directory)
     $allowed = @('publish', 'installer-runtime', 'release') | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $projectRoot "artifacts/$_")) }
@@ -58,6 +63,8 @@ foreach ($directory in @($publish, $compiler, $release)) {
 }
 & $Dotnet publish src/Freehand.App/Freehand.App.csproj -c Release -r win-x64 --self-contained true "-p:Version=$version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false "-p:InformationalVersion=$version+$build" --output $publish
 if ($LASTEXITCODE -ne 0) { throw 'Application publish failed' }
+foreach ($asset in $runtimeManifest.Files) { Copy-Item -LiteralPath (Join-Path $RuntimeSource $asset.Name) -Destination $publish -Force }
+if (Get-ChildItem -LiteralPath $publish -Filter '*.gguf' -File -Recurse) { throw 'The GPU model must not ship in the installer.' }
 $modelTarget = Join-Path $publish ('models/' + $manifest.DirectoryName)
 New-Item -ItemType Directory -Force -Path $modelTarget | Out-Null
 foreach ($asset in $manifest.Files) { Copy-Item -LiteralPath (Join-Path $modelCache $asset.Name) -Destination $modelTarget }
@@ -89,6 +96,11 @@ foreach ($library in $assets.libraries.GetEnumerator()) {
     if ($nuspec) { Copy-Item -LiteralPath $nuspec.FullName -Destination (Join-Path $notices ($label + '.nuspec')) -Force }
 }
 $index | Set-Content -LiteralPath (Join-Path $notices 'dependencies.txt')
+foreach ($license in $runtimeManifest.Licenses) {
+    $target = Join-Path $notices ('transcribe/' + $license.Name)
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $RuntimeSource ('licenses/' + $license.Name)) -Destination $target -Force
+}
 Copy-Item -LiteralPath (Join-Path (Split-Path $Dotnet) 'LICENSE.txt') -Destination (Join-Path $notices 'dotnet-LICENSE.txt') -Force
 Copy-Item -LiteralPath (Join-Path (Split-Path $Dotnet) 'ThirdPartyNotices.txt') -Destination (Join-Path $notices 'dotnet-ThirdPartyNotices.txt') -Force
 New-FreehandPackageManifest -Directory $publish -Version $version -Build $build

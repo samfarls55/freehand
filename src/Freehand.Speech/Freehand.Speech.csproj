@@ -19,6 +19,8 @@
     <Content Include="speech-cpu.config" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <EmbeddedResource Include="..\..\packaging\model-manifest.json" LogicalName="Freehand.ModelManifest.json" />
     <EmbeddedResource Include="..\..\packaging\accuracy-model-manifest.json" LogicalName="Freehand.AccuracyModelManifest.json" />
+    <!-- The downloaded GPU model's license and notice files, installed beside it. -->
+    <EmbeddedResource Include="..\..\packaging\accuracy-licenses\qwen3-asr-LICENSE.txt;..\..\packaging\accuracy-licenses\qwen3-asr-NOTICE.txt;..\..\packaging\accuracy-licenses\LICENSE-silero_vad" LogicalName="Freehand.Licenses.%(Filename)%(Extension)" />
     <ProjectReference Include="..\Freehand.Abstractions\Freehand.Abstractions.csproj" />
   </ItemGroup>
 </Project>

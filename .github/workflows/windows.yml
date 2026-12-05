@@ -60,6 +60,16 @@ jobs:
           Get-PSDrive -PSProvider FileSystem |
             Select-Object Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
 
+      # The installer ships the GPU speech runtime. Building transcribe.dll takes minutes, so reuse it.
+      - name: Cache the GPU speech runtime
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            artifacts/native-cache
+            !artifacts/native-cache/*/_build
+            !artifacts/native-cache/*/_downloads
+          key: ${{ runner.os }}-native-${{ hashFiles('tools/Freehand.Native/**', 'packaging/accuracy-runtime-manifest.json') }}
+
       - name: Build, test, package, and verify the published application
         shell: pwsh
         run: ./scripts/verify.ps1 -Dotnet (Get-Command dotnet).Source -Package

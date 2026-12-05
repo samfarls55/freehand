@@ -18,7 +18,7 @@ internal static class DesktopDeliveryBenchmark
             ColdOnly = Environment.GetCommandLineArgs().Contains("--cold-only", StringComparer.Ordinal),
             ReadyOnly = Environment.GetCommandLineArgs().Contains("--ready-only", StringComparer.Ordinal),
         };
-        report.ResidentPolicy = ModelResolver.UsesAcceleratedModel && !report.ColdOnly;
+        report.ResidentPolicy = ServedSpeech.GpuInstall.IsInstalled && !report.ColdOnly;
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FREEHAND_DATA_DIRECTORY")))
         {
             report.Failures.Add("Desktop delivery measurement requires an isolated data directory.");
@@ -29,7 +29,7 @@ internal static class DesktopDeliveryBenchmark
         }
         else if (report.ReadyOnly && !report.ResidentPolicy)
         {
-            report.Failures.Add("Prepared-worker diagnostics require the accelerated resident profile.");
+            report.Failures.Add("Prepared-worker diagnostics require the GPU model in the data profile.");
         }
         else
         {
@@ -44,10 +44,12 @@ internal static class DesktopDeliveryBenchmark
             {
                 await composition.ReadinessTask.ConfigureAwait(false);
                 var speech = composition.Speech ?? throw new IOException("The actual desktop speech session is unavailable.");
+                if (report.ResidentPolicy && !composition.UsesGpuModel)
+                    throw new IOException("The GPU model did not load, so the CPU model is served. The diagnostic log has the reason.");
                 if (report.ResidentPolicy && !composition.IsDictationReady)
                     throw new IOException(composition.PreparationError ?? "The desktop did not reach dictation readiness.");
                 report.StartupReadinessMilliseconds = composition.ReadinessTime.TotalMilliseconds;
-                report.StartupLoadMilliseconds = ModelResolver.UsesAcceleratedModel ? speech.LastLoadTime.TotalMilliseconds : null;
+                report.StartupLoadMilliseconds = composition.UsesGpuModel ? speech.LastLoadTime.TotalMilliseconds : null;
                 if (composition.Engine?.TryPrepareForUpdate() != true)
                     throw new IOException("Could not disarm the physical hotkey for fixture replay.");
                 if (report.ColdOnly)

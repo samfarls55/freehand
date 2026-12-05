@@ -22,11 +22,11 @@ public sealed record WorkerOptions
     public bool PrepareWhileActive { get; init; }
 }
 internal sealed record WorkerMessage(int Version, Guid RequestId, string Kind, string? Value = null, int SampleCount = 0, int ProcessId = 0,
-    string[]? BiasPhrases = null);
-internal enum WorkerFailure { InvalidAudio, ModelLoad, Inference, Preparation, Shutdown, Protocol }
+    string[]? BiasPhrases = null, ModelManifest? Model = null);
+internal enum WorkerFailure { InvalidAudio, ModelLoad, Inference, Preparation, Shutdown, Protocol, NoDiscreteGpu }
 internal static class WorkerProtocol
 {
-    internal const int Version = 2;
+    internal const int Version = 3;
     internal const int MaxBiasPhrases = 40;
     internal const int MaxBiasPhraseLength = 256;
     internal const int MaxSamples = 60 * AudioChunk.SampleRate;
@@ -47,7 +47,7 @@ internal static class WorkerProtocol
         var message = JsonSerializer.Deserialize(body, WorkerJsonContext.Default.WorkerMessage) ?? throw new InvalidDataException("Empty message");
         if (message.Version != Version) throw new InvalidDataException("Unsupported protocol version");
         if ((message.Kind is "prepare" or "prepared") && (message.RequestId == Guid.Empty || message.Value is not null ||
-            message.SampleCount != 0 || message.ProcessId != 0 || message.BiasPhrases is not null))
+            message.SampleCount != 0 || message.ProcessId != 0 || message.BiasPhrases is not null || message.Model is not null))
             throw new InvalidDataException("Invalid preparation message");
         return message;
     }

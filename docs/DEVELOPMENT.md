@@ -11,14 +11,19 @@ copies can discover. Merge or publish only when Sam explicitly requests shipping
 | Command | Result |
 |---|---|
 | `pwsh -File ./scripts/setup-dev.ps1` | Finds a compatible SDK or installs the pinned SDK locally, then restores dependencies |
-| `pwsh -File ./scripts/dev.ps1` | Builds and opens the development app with a separate data folder |
+| `pwsh -File ./scripts/dev.ps1` | Builds and opens the development app with a separate data folder. `-BuildOnly` only builds |
 | `pwsh -File ./scripts/verify.ps1` | Runs the Release build with warnings as errors and the .NET regression tests |
 | `pwsh -File ./scripts/verify.ps1 -Package` | Also creates the installer and tests the published executable |
 | `pwsh -File ./scripts/deploy-local.ps1` | Verifies and packages the changes, saves the previous repair installer, then updates the installed app |
 
-Tests that open Notepad or a test window, take the foreground, and send real keystrokes
-or clipboard pastes are skipped unless `FREEHAND_DESKTOP_TESTS=1`. CI sets it. Set it
-locally only when you can leave the desktop alone while the tests run.
+Anything that opens a window on the desktop needs `FREEHAND_DESKTOP_TESTS=1`. Without it,
+tests that open Notepad or a test window, take the foreground, and send real keystrokes
+or clipboard pastes are skipped. `dev.ps1` and `dev-accuracy.ps1` refuse to start unless
+run with `-BuildOnly`. The app's `--desktop-delivery-benchmark`, `--desktop-benchmark`,
+`--benchmark` and `--lifecycle-selftest` modes exit with an error. CI sets it. Set it
+locally only when you can leave the desktop alone while they run. Agents never set it on
+Sam's machine unless Sam asks. They verify with `verify.ps1`, the published `--selftest`,
+and `--performance-check OUTPUT`, which open no window.
 
 Run commands from the repository root in PowerShell 7 on Windows x64. Each build
 command accepts `-Dotnet 'C:/path/to/dotnet.exe'` when the SDK is elsewhere.
@@ -42,12 +47,13 @@ archive before extraction with Windows `tar`, then verifies each model file sepa
 
 1. Start from current `main` and create a branch.
 2. Make the change. Update dictionary vectors first if correction semantics change.
-3. Quit the installed app from its tray menu, then run `dev.ps1`. Only one copy can
-   own the global dictation key. Re-run the command after quitting the development
-   app to compile the next set of changes.
+3. Agents run `dev.ps1 -BuildOnly`. To open the development app, quit the installed
+   app from its tray menu, then run `dev.ps1` with `FREEHAND_DESKTOP_TESTS=1`. Only one
+   copy can own the global dictation key. Re-run the command after quitting the
+   development app to compile the next set of changes.
 4. Run `verify.ps1`. Run `verify.ps1 -Package` for changes to startup, speech, native
    dependencies, publishing, or installation. Fix failures before proceeding.
-5. Try the affected behavior in the development app. Changes involving capture,
+5. Sam tries the affected behavior in the development app. Changes involving capture,
    hotkeys, or text insertion need a physical microphone, a physical key press, and
    a foreground text field. Automated checks do not establish those hardware claims.
 6. Commit the verified source and keep the development preview available for

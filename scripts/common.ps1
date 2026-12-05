@@ -75,6 +75,20 @@ function Find-FreehandModelDirectory([string]$RequestedPath) {
     return $null
 }
 
+# The GPU speech runtime: transcribe.cpp built once from pinned source (Git, CMake, Ninja and VS C++
+# Build Tools) into artifacts/native-cache, then verified on every run. A supplied cache is only
+# verified. Returns the runtime folder.
+function Initialize-FreehandNativeRuntime([string]$RuntimeSource) {
+    $prepare = Join-Path $projectRoot 'tools/Freehand.Native/prepare.ps1'
+    if ($RuntimeSource) {
+        & $prepare -OutputDirectory $RuntimeSource -VerifyOnly | Out-Host
+        return (Resolve-Path -LiteralPath $RuntimeSource).Path
+    }
+    $RuntimeSource = Join-Path $projectRoot 'artifacts/native-cache/transcribe-0.4.1-freehand-read2'
+    & $prepare -OutputDirectory $RuntimeSource | Out-Host
+    return $RuntimeSource
+}
+
 function Invoke-FreehandSelfTest([string]$Executable) {
     $dataDirectory = Join-Path $projectRoot 'artifacts/selftest-data'
     $previous = $env:FREEHAND_DATA_DIRECTORY

@@ -1,5 +1,151 @@
 # Accuracy hill climb
 
+## Own-voice speech model bake-off, December 4, 2026
+
+Spec #23, ticket #31. Every model ran through `scripts/benchmark.ps1` at build `b247bc3` on Sam's own-voice test set (tuning `manifest.json`, held-out `manifest-heldout.json`), with the frozen scorer `freehand-content-preserving-en-v1`, on AC power, with no dictionary unless stated. Reports live in ignored `artifacts/benchmark/` and omit text.
+
+### Tuning (tuning split only)
+
+Final-text accuracy on 119 spoken tuning clips (2,109 words) for each maximum segment length, from `-AccuracyOnly` sweeps. The CPU baseline at its shipped 15 seconds scored 93.98% (#30).
+
+| Segment | Qwen3-ASR 1.7B Q4_K_M | Qwen3-ASR 1.7B Q8_0 | Parakeet TDT 0.6B v2 Q8_0 |
+|---:|---:|---:|---:|
+| 6 s | 94.69% | 94.93% | 93.84% |
+| 7 s | 95.35% | 95.45% | |
+| 8 s | 95.59% | 95.92% | |
+| 9 s | 95.50% | 95.59% | 94.83% |
+| 15 s | 95.59% | 95.73% | 94.78% |
+| 20 s | | | 94.97% |
+| 30 s | 95.83% | 95.92% | 95.12% |
+| 60 s | | | 95.12% |
+
+Full tuning runs with the recording-speed phase (gated 95th percentile, delivery reserve 65 ms included):
+
+| Run | 10 s class | 30 s class | 60 s class | Memory gated | Result |
+|---|---:|---:|---:|---:|---|
+| Q4, 8 s | 489 ms | 585 ms | 570 ms | 588 MB | passes |
+| Q4, 9 s (#30) | 513 ms | 554 ms | 636 ms | 620 MB | fails 10 s |
+| Q8, 6 s | 578 ms | 531 ms | 627 ms | 585 MB | fails 10 s |
+| Q8, 7 s | 541 ms | 634 ms | 706 ms | 586 MB | fails 10 s |
+| Q8, 8 s | 548 ms | 660 ms | 658 ms | 585 MB | fails 10 s |
+| Parakeet v2, 30 s | 341 ms | 548 ms | 556 ms | 573 MB | passes |
+
+Longer segments help accuracy. On the Qwen models every clip of 10 seconds or less that fits in one segment decodes after release, so the 10-second class sets the limit. Q4 passes at 8 seconds and fails at 9. Q8 fails at every length tried; its 10-second results (541-578 ms) do not improve with shorter segments, so it keeps its most accurate length. Both Qwen models produced text on the silence clip `silence-03` at every setting; Parakeet v2 never did.
+
+The only decoder setting the manifests carry is the Qwen decoder context. It stays at 1024: it bounds decoder tokens, and 30-second segments, which need the most, scored best with it. Parakeet TDT has no decoder context.
+
+### Frozen settings
+
+Frozen and committed before any held-out run. Each gets exactly one held-out run.
+
+| Candidate | Maximum segment | Decoder context |
+|---|---:|---:|
+| Parakeet TDT 110M, CPU (shipped baseline, untuned) | 15 s | none |
+| Qwen3-ASR 1.7B Q4_K_M | 8 s | 1024 |
+| Qwen3-ASR 1.7B Q8_0 | 8 s | 1024 |
+| Parakeet TDT 0.6B v2 Q8_0 | 30 s | none |
+
+### Held-out results
+
+One run per frozen candidate on the 37 held-out clips (36 spoken, 609 words, one silence clip), `-Split held-out`, build `99e6e01`, AC power. Latency is the gated 95th percentile including the 65 ms delivery reserve; memory includes the 345 MB interface allowance.
+
+| Candidate | Final accuracy | Errors | Raw | 10 s | 30 s | 60 s | Memory | VRAM | Outcome |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Parakeet TDT 110M, CPU, 15 s | 91.63% | 51 | 92.23% | 228 ms | 345 ms | 344 ms | 676 MB | 0 | baseline |
+| **Qwen3-ASR 1.7B Q4_K_M, 8 s** | **96.39%** | **22** | 96.12% | 467 ms | 503 ms | 390 ms | 591 MB | 1.72 GB | **winner** |
+| Qwen3-ASR 1.7B Q8_0, 8 s | 96.06% | 24 | 95.79% | **531 ms** | 514 ms | 445 ms | 585 MB | 2.59 GB | dropped: 10 s latency |
+| Parakeet TDT 0.6B v2 Q8_0, 30 s | 92.61% | 45 | 92.72% | 280 ms | 572 ms | 491 ms | 570 MB | 0.93 GB | passes gates |
+
+No candidate produced text on the held-out silence clip. None reached the 99.5% target.
+
+Report SHA-256 (`artifacts/benchmark/<run>/report.json`):
+
+| Run | SHA-256 |
+|---|---|
+| CPU, `20261204-205623-held-out` | `3683fde4ae45579febd200e28d71dacac7cdb15f0c57ec3c311d9d4a556040e1` |
+| Q4, `20261204-210023-held-out` | `f590a5d5ad76d9b6eb7d217cbf2f61f7034248ba244b057bee5a299b0c506bc4` |
+| Q8, `20261204-210437-held-out` | `30164ab7d8940e7aab0f565897035386817a0efb704e25b599e4818a257aa033` |
+| Parakeet v2, `20261204-210855-held-out` | `79e853596436def2e7f04644746017b9662dff31dd361a81adeadc33ed83af72` |
+
+### Decision
+
+**Qwen3-ASR 1.7B Q4_K_M with 8-second segments and decoder context 1024 replaces the CPU model on machines with a discrete Vulkan GPU.** It is the most accurate candidate left after the gates, and its error reduction against the CPU baseline on the held-out clips excludes zero.
+
+Paired clip bootstrap of final-text errors against the CPU baseline (`Freehand.Evaluation bootstrap`, 36 spoken clips, 10,000 resamples, seed 20261030, 95% interval by nearest rank):
+
+| Candidate | Errors removed | Relative | Per word | 95% interval, per word |
+|---|---:|---:|---:|---|
+| **Q4, 8 s** | 29 (51 to 22) | 56.9% | 4.76 points | **2.11 to 10.59 points** |
+| Q8, 8 s (dropped) | 27 | 52.9% | 4.43 points | 1.80 to 10.16 points |
+| Parakeet v2, 30 s | 6 | 11.8% | 0.99 points | -0.61 to 3.52 points |
+
+The winner's segment length and decoder context are in `packaging/accuracy-model-manifest.json`. The CPU model, its 15-second segments and every non-GPU machine are unchanged.
+
+### Dictionary bias on the winner
+
+Sam's dictionary (`%LOCALAPPDATA%\Freehand\dictionary.txt`, 3 entries, SHA-256 `9AF85CF4CEDEEE335F896C0D2A8AB75BD672E5D0C8DC5CFE9DA5C5D8072A1435`) names terms that occur in two clips, `names-06` (tuning) and `names-16` (held-out). Both ran with the dictionary off and on through `-TestSet` on a folder holding only those clips, `-AccuracyOnly`, after the decision; nothing was tuned on them.
+
+| Run | Dictionary-term clips (20 words) | Tuning split (2,109 words) |
+|---|---:|---:|
+| Dictionary off | 18/20, 2 substitutions, both on dictionary terms | 93 errors, 95.59% |
+| Dictionary on | **20/20** | 93 errors, 95.59% |
+
+Raw recognition also went from 2 errors to 0, so the bias phrases fixed the terms, not the corrections. On the whole tuning split the dictionary moved one error from `edges` to `technical` and changed nothing else. Bias phrases help on the GPU model. With only two term clips this shows the mechanism works; it is not a measured rate. Reports: off `60ad5f6a779f073f0ef0309e174152f81657c8607d9ec85b93133ea8883403a0`, on `f1eef4d7f33d78d6bbc710f37fedc18cfe796810b0838a709825f97d50517c22`, tuning on `8b51e4c4815db40940a37b4945844d106bf250588ef653aa2d509bf57ede389e`.
+
+### Remaining errors on the winner
+
+Held-out, final text, by category:
+
+| Category | Clips | Words | Sub | Del | Ins | Accuracy |
+|---|---:|---:|---:|---:|---:|---:|
+| contrast | 3 | 20 | 0 | 1 | 0 | 95.00% |
+| disfluency | 3 | 16 | 2 | 0 | 1 | 81.25% |
+| edges | 2 | 11 | 1 | 1 | 0 | 81.82% |
+| homophones | 3 | 23 | 0 | 0 | 0 | 100.00% |
+| names | 4 | 34 | 2 | 0 | 0 | 94.12% |
+| numbers | 5 | 48 | 2 | 2 | 1 | 89.58% |
+| say-fast | 1 | 11 | 0 | 0 | 0 | 100.00% |
+| say-quietly | 1 | 7 | 0 | 0 | 0 | 100.00% |
+| short | 3 | 5 | 0 | 0 | 0 | 100.00% |
+| sixty-seconds | 1 | 164 | 0 | 0 | 0 | 100.00% |
+| technical | 5 | 40 | 1 | 0 | 0 | 97.50% |
+| ten-seconds | 3 | 68 | 3 | 1 | 0 | 94.12% |
+| thirty-seconds | 2 | 162 | 0 | 2 | 2 | 97.53% |
+| **overall** | **36** | **609** | **11** | **7** | **4** | **96.39%** |
+
+By kind, the 22 errors are:
+
+- **Function words and contractions (10).** Small words dropped, added or swapped, and contractions expanded or collapsed. Most sit in the longer clips. The model reads fluently and smooths what was said.
+- **Spoken versus written form (6).** Times, currency, units and language names come out in spoken form, or a symbol loses its spacing. These are formatting misses on correct recognition, in the numbers, technical and disfluency categories.
+- **Product names (3).** Two product names misheard in two clips. The dictionary fixes them when the names are in it.
+- **Acoustic misrecognition (3).** One clip with swapped and misheard words.
+
+Two further notes for a fine-tuning spec. The 8-second segments cut long dictations mid-sentence, and the model then punctuates each segment as its own sentence; the scorer ignores punctuation, so this does not show in the accuracy figures. Both Qwen models produced text on the tuning silence clip `silence-03` at every setting; the held-out silence clip stayed empty.
+
+### Silence fix and product configuration, ticket #32
+
+`silence-03` is digital silence with two clicks of about 50 ms. Parakeet on the CPU writes nothing for it, because the CPU path has no speech detector and the model stays silent. On the GPU path the Silero detector normalizes each segment's loudness first, which boosted the silent tail about 400,000 times and the clicks 19 times; both passed and Qwen wrote a word for each. The engine now drops digitally silent segments before any model sees them, and the detector discards detections of 250 ms or less (Silero's default, was 0). The shortest one-word dictations detect at about 350 ms.
+
+Product configuration (Qwen3-ASR 1.7B Q4_K_M, 8 s, decoder context 1024), `scripts/benchmark.ps1 -Candidate qwen3-asr-1.7b-q4`, AC power. Latency is the 95th percentile plus the 65 ms delivery reserve.
+
+| Run | Build | Final accuracy | Silence with text | 10 s | 30 s | 60 s | Memory |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Tuning | `d567882` | 95.59% | 0 of 3 | **506 ms** | 603 ms | 614 ms | 590 MB |
+| Held-out | `b7f8a7b` | 96.39% | 0 of 1 | 462 ms | 507 ms | 396 ms | 590 MB |
+| Tuning, repeat | `b7f8a7b` | 95.59% | 0 of 3 | 488 ms | 568 ms | 654 ms | 590 MB |
+
+Accuracy is unchanged from the bake-off on both splits. The first tuning run missed the 10-second gate by 6 ms. These clips decode in one segment after release on the same release path as the bake-off, and per-clip times moved by up to 100 ms in both directions between runs (median +7 ms), so the miss is run-to-run variation. The 10-second class has little margin on this model.
+
+### Held-out exposure after the decision
+
+Each frozen candidate was to get exactly one held-out run. The winner had two more held-out exposures after the decision: the second held-out run above, after the silence fix (`b7f8a7b`), and the held-out clip `names-16` in the dictionary off and on check. Neither tuned anything: the silence fix targets digitally silent segments, which no spoken held-out clip contains, and the dictionary check changed no setting. Held-out accuracy stayed at 96.39%. The decision did not change.
+
+### Open risk: the 10-second latency margin
+
+The GPU model clears the 500 ms gate for 10-second dictations by a few tens of milliseconds, with the 65 ms delivery reserve included: held-out 467 ms in the bake-off and 462 ms after the silence fix. On the tuning split the product configuration measured 506 ms (a fail) and then 488 ms. Run-to-run variation is about the size of the margin, so an ordinary run can fail the gate. The gate stays at 500 ms. Whether to accept this margin, buy more with a shorter segment or a smaller decoder context, or change the gate is Sam's decision at #34.
+
+## Public-speech hill climb, October 30, 2026
+
 Development status, October 30, 2026. Frozen source `b270da9`, **Qwen3-ASR 1.7B Q4_K_M**, scored **2.7173% normalized WER on the main fresh LibriSpeech 400** and **5.7823% on the separate fresh FLEURS 50**. The unchanged scorer gives **3.0955% across all 450**, with zero operational failures. The secondary set missed 5%; the candidate does not establish under 5% across every dataset or Sam's conversational dictation. Its complete desktop performance run passed the provisional ready-state latency and system RAM limits. On those same 450 recordings, the CPU baseline scored 4.1658%: the candidate made 102 fewer errors, a 25.69% reduction (paired recording bootstrap 95% interval 16.21–34.91%).
 
 The working limits are **650,000,000 bytes of system RAM** and **700 ms from release to complete text receipt**. The new GPU policy applies that latency budget after the app reports ready; model startup is measured separately. The original fresh-worker 700 ms failure remains unresolved and recorded. These are provisional engineering limits: Wispr Flow has not been measured on this laptop, and Sam's microphone accuracy is unmeasured. See the [accuracy plan](DICTATION-ACCURACY-PLAN.md).

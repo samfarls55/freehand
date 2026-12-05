@@ -115,6 +115,11 @@ components:
     backgroundColor: "{colors.panel}"
     rounded: "{rounded.panel}"
     padding: "8px 16px"
+  model-progress:
+    backgroundColor: "{colors.seam}"
+    textColor: "{colors.accent}"
+    rounded: "{rounded.chip}"
+    height: "{spacing.tight}"
   feedback:
     backgroundColor: "{colors.panel}"
     rounded: "{rounded.panel}"
@@ -289,7 +294,14 @@ amber.
 Settings groups are panel cards with a muted group heading above. Rows place the
 label at left and the control at right. Model status sits right-aligned
 on the model's name row, muted when healthy and amber when attention is needed,
-and model details collapse into a Details expander.
+and the model's folder, repair and log actions collapse into a Manage expander.
+On a PC with a discrete GPU, a GPU model row sits under the name row. Absent, it
+names the GPU model beside a cream Download button with the size. Downloading, it
+reads "Downloading" and the model's name, a plain Cancel replaces the button, and a
+four-DIP cream progress bar on a seam track runs beneath. A failed download names
+the model and "download failed" in amber beside a cream Retry. When the installed
+GPU model doesn't load, the row names it in amber with no action. The CPU model's
+idle release row shows only while the CPU model is served.
 
 The push-to-talk field is a bordered pill displaying the saved combination.
 Selecting it records simultaneous keys and saves after every key is released.

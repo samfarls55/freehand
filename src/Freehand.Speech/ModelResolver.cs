@@ -5,40 +5,28 @@ using Freehand.Abstractions;
 
 namespace Freehand.Speech;
 
-/// <summary>Verified Parakeet assets shared by desktop, worker and installer checks.</summary>
+/// <summary>Verified speech model assets shared by desktop, worker and installer checks.</summary>
 public sealed class ModelResolver : IModelAssets, IDisposable
 {
-    /// <summary>Whether this isolated development process selects the GPU accuracy candidate.</summary>
-    public static bool UsesAcceleratedModel { get; } = ReadProfile();
-    private static bool ReadProfile()
+    /// <summary>The bundled CPU model: Parakeet TDT 110M on sherpa-onnx. Every PC can run it.</summary>
+    public static ModelManifest CpuModel { get; } = LoadManifest("Freehand.ModelManifest.json");
+    /// <summary>The GPU model, served on a discrete Vulkan GPU when it is installed in the data profile.</summary>
+    public static ModelManifest GpuModel { get; } = LoadManifest("Freehand.AccuracyModelManifest.json");
+    /// <summary>Pinned upstream revision of the CPU model.</summary>
+    public static string Version => CpuModel.Version;
+    /// <summary>Folder for the bundled CPU model.</summary>
+    public static string DirectoryName => CpuModel.DirectoryName;
+    /// <summary>Mel feature count required by the CPU model's encoder.</summary>
+    public static int FeatureDimension => CpuModel.FeatureDimension;
+    /// <summary>Assets required by the CPU model.</summary>
+    public static IReadOnlyList<string> RequiredFiles { get; } = CpuModel.Files.Select(asset => asset.Name).ToArray();
+    private static ModelManifest LoadManifest(string resource)
     {
-        var profile = Environment.GetEnvironmentVariable("FREEHAND_MODEL_PROFILE");
-        if (string.IsNullOrEmpty(profile)) return false;
-        if (profile != "accuracy-vulkan" || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FREEHAND_DATA_DIRECTORY")))
-            throw new InvalidDataException("The GPU accuracy profile requires an isolated development data directory.");
-        return true;
-    }
-    /// <summary>Pinned upstream revision.</summary>
-    public static string Version => Manifest.Version;
-    /// <summary>Folder for the single bundled model.</summary>
-    public static string DirectoryName => Manifest.DirectoryName;
-    /// <summary>Mel feature count required by the pinned encoder.</summary>
-    public static int FeatureDimension => Manifest.FeatureDimension;
-    /// <summary>The selected model's name for settings and measurements.</summary>
-    public static string DisplayName => Manifest.DisplayName ?? "Parakeet TDT 110M";
-    /// <summary>Maximum progressive segment duration preferred by the selected model.</summary>
-    public static int PreferredMaxSegmentSeconds => Manifest.PreferredMaxSegmentSeconds;
-    internal static int DecoderContext => Manifest.DecoderContext;
-    internal static string? VoiceActivityModel => Manifest.VoiceActivityModel;
-    private static readonly ModelManifest Manifest = LoadManifest();
-    /// <summary>Assets required by the selected pinned model.</summary>
-    public static IReadOnlyList<string> RequiredFiles { get; } = Manifest.Files.Select(asset => asset.Name).ToArray();
-    private static ModelManifest LoadManifest()
-    {
-        using var stream = typeof(ModelResolver).Assembly.GetManifestResourceStream(UsesAcceleratedModel
-            ? "Freehand.AccuracyModelManifest.json" : "Freehand.ModelManifest.json") ?? throw new InvalidDataException("Missing manifest");
+        using var stream = typeof(ModelResolver).Assembly.GetManifestResourceStream(resource) ?? throw new InvalidDataException("Missing manifest");
         return JsonSerializer.Deserialize(stream, ModelJsonContext.Default.ModelManifest) ?? throw new InvalidDataException("Invalid manifest");
     }
+    /// <summary>The pinned model this resolver verifies.</summary>
+    public ModelManifest Manifest { get; }
     private readonly string _cacheDirectory;
     private readonly SemaphoreSlim _gate = new(1);
     /// <summary>Installed files are kept beside the app, without per-launch extraction.</summary>
@@ -50,9 +38,10 @@ public sealed class ModelResolver : IModelAssets, IDisposable
     /// <summary>Actionable installation failure.</summary>
     public string? Error { get; private set; }
     /// <summary>Creates the shared resolver.</summary>
-    public ModelResolver(string? customPath = null, string? baseDirectory = null, string? cacheDirectory = null)
+    public ModelResolver(string? customPath = null, string? baseDirectory = null, string? cacheDirectory = null, ModelManifest? manifest = null)
     {
-        BundledDirectory = Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "models", DirectoryName);
+        Manifest = manifest ?? CpuModel;
+        BundledDirectory = Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "models", Manifest.DirectoryName);
         ResolvedDirectory = ResolvePath(customPath);
         var developmentData = Environment.GetEnvironmentVariable("FREEHAND_DATA_DIRECTORY");
         _cacheDirectory = cacheDirectory ?? Path.Combine(string.IsNullOrWhiteSpace(developmentData)
@@ -91,7 +80,7 @@ public sealed class ModelResolver : IModelAssets, IDisposable
                 try
                 {
                     var cached = JsonSerializer.Deserialize(await File.ReadAllTextAsync(cachePath, cancellationToken).ConfigureAwait(false), ModelJsonContext.Default.VerificationCache);
-                    if (cached is { Stamps: { } cachedStamps } && cached.Version == Version && cachedStamps.SequenceEqual(stamps)) { IsVerified = true; Error = null; return true; }
+                    if (cached is { Stamps: { } cachedStamps } && cached.Version == Manifest.Version && cachedStamps.SequenceEqual(stamps)) { IsVerified = true; Error = null; return true; }
                 }
                 catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { }
             }
@@ -106,7 +95,7 @@ public sealed class ModelResolver : IModelAssets, IDisposable
             {
                 Directory.CreateDirectory(_cacheDirectory);
                 var temporary = cachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(new VerificationCache(Version, stamps), ModelJsonContext.Default.VerificationCache), cancellationToken).ConfigureAwait(false);
+                await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(new VerificationCache(Manifest.Version, stamps), ModelJsonContext.Default.VerificationCache), cancellationToken).ConfigureAwait(false);
                 File.Move(temporary, cachePath, true);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Verification still succeeded. */ }
@@ -123,9 +112,34 @@ public sealed class ModelResolver : IModelAssets, IDisposable
     /// <inheritdoc />
     public void Dispose() => _gate.Dispose();
 }
-internal sealed record ModelAsset(string Name, long Size, string Sha256, string? Source = null);
-internal sealed record ModelManifest(string Version, string DirectoryName, int FeatureDimension, ModelAsset[] Files,
-    int DecoderContext = 0, string? DisplayName = null, string? VoiceActivityModel = null, int PreferredMaxSegmentSeconds = 15);
+/// <summary>One pinned model file: exact size and SHA-256.</summary>
+public sealed record ModelAsset(string Name, long Size, string Sha256, string? Source = null);
+/// <summary>A pinned speech model: its files and the settings the engine and worker use for it.</summary>
+/// <param name="Version">Pinned upstream revision.</param>
+/// <param name="DirectoryName">Folder name for the model's files.</param>
+/// <param name="FeatureDimension">Mel feature count for the CPU runtime.</param>
+/// <param name="Files">Every file with its exact size and hash. A GPU model's first file is its weights.</param>
+/// <param name="DecoderContext">Decoder context cap; zero uses the model's own maximum.</param>
+/// <param name="DisplayName">Name for settings and measurements.</param>
+/// <param name="VoiceActivityModel">Speech presence detector file for a GPU model.</param>
+/// <param name="PreferredMaxSegmentSeconds">Longest segment sent while recording continues.</param>
+/// <param name="Runtime"><c>cpu</c> for sherpa-onnx Parakeet, <c>vulkan</c> for transcribe.cpp on a discrete GPU.</param>
+/// <param name="LicenseFiles">License and notice files under <c>packaging/</c> that travel with the model.</param>
+public sealed record ModelManifest(string Version, string DirectoryName, int FeatureDimension, ModelAsset[] Files,
+    int DecoderContext = 0, string? DisplayName = null, string? VoiceActivityModel = null, int PreferredMaxSegmentSeconds = 15,
+    string Runtime = "cpu", string[]? LicenseFiles = null)
+{
+    /// <summary>Whether the model runs on a discrete Vulkan GPU. Its worker never runs it on the CPU.</summary>
+    public bool UsesGpu => Runtime == "vulkan";
+    /// <summary>The model's name for settings and measurements.</summary>
+    public string Name => DisplayName ?? DirectoryName;
+    /// <summary>Reads a manifest file such as <c>packaging/model-manifest.json</c>.</summary>
+    public static ModelManifest Read(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return JsonSerializer.Deserialize(stream, ModelJsonContext.Default.ModelManifest) ?? throw new InvalidDataException("Invalid manifest");
+    }
+}
 internal sealed record AssetStamp(string Name, long Size, long Modified);
 internal sealed record VerificationCache(string Version, AssetStamp[] Stamps);
 [JsonSerializable(typeof(VerificationCache))]

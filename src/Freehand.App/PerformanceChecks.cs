@@ -30,7 +30,7 @@ internal static class PerformanceChecks
                 var capture = new ReplayCapture(fixture);
                 var injector = new CountingInjector();
                 await using (var engine = new DictationEngine(capture, key, observed, injector, () => [],
-                    options: new DictationOptions { MaxSegmentSeconds = ModelResolver.PreferredMaxSegmentSeconds }))
+                    options: new DictationOptions { MaxSegmentSeconds = ModelResolver.CpuModel.PreferredMaxSegmentSeconds }))
                 {
                     foreach (var seconds in new[] { 10, 30, 60, 10 })
                     {

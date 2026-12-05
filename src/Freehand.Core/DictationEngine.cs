@@ -91,7 +91,7 @@ public sealed record DictationOptions
 {
     /// <summary>Initial ten-minute limit.</summary>
     public TimeSpan RecordingLimit { get; init; } = TimeSpan.FromMinutes(10);
-    /// <summary>Maximum progressive segment duration, from one to fifteen seconds.</summary>
+    /// <summary>Maximum progressive segment duration, from one to sixty seconds.</summary>
     public int MaxSegmentSeconds { get; init; } = AudioSegmenter.MaxSegmentSeconds;
 }
 /// <summary>Owns capture, one retained recording, correction and delivery.</summary>
@@ -106,7 +106,7 @@ public sealed class DictationEngine : IAsyncDisposable
     private readonly Func<IReadOnlyList<DictionaryEntry>> _dictionary;
     private readonly Func<bool> _injectEnabled;
     private readonly DiagnosticLog? _log;
-    private readonly DictationOptions _options;
+    private DictationOptions _options;
     private readonly Func<bool> _cleanupEnabled;
     private readonly Action<Guid, DateTimeOffset, IReadOnlyList<ReadOnlyMemory<float>>, string, string>? _recorded;
     private readonly object _sync = new();
@@ -153,8 +153,15 @@ public sealed class DictationEngine : IAsyncDisposable
         _cleanupEnabled = cleanupEnabled ?? (() => true);
         _recorded = recorded;
         ArgumentOutOfRangeException.ThrowIfLessThan(_options.MaxSegmentSeconds, 1, nameof(options));
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(_options.MaxSegmentSeconds, AudioSegmenter.MaxSegmentSeconds, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(_options.MaxSegmentSeconds, AudioSegmenter.SegmentCeilingSeconds, nameof(options));
         Subscribe(_hotkey);
+    }
+    /// <summary>Sets the longest segment for later recordings, when the served speech model changes before the key is armed.</summary>
+    public void SetMaxSegmentSeconds(int seconds)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(seconds, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(seconds, AudioSegmenter.SegmentCeilingSeconds);
+        lock (_sync) _options = _options with { MaxSegmentSeconds = seconds };
     }
     /// <summary>Arms the hotkey and reports startup failure.</summary>
     public bool Start()

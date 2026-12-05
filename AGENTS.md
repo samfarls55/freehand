@@ -1,7 +1,8 @@
 # Working on Freehand for Windows
 
-This project contains the Windows implementation of Freehand. Use Parakeet through
-sherpa-onnx for speech recognition. The solution, source, and tests are at the project root.
+This project contains the Windows implementation of Freehand. Speech recognition uses
+Parakeet through sherpa-onnx on the CPU, or Qwen3-ASR through transcribe.cpp on a discrete
+Vulkan GPU. The solution, source, and tests are at the project root.
 Read [README.md](README.md) for build commands and
 [docs/PARAKEET-WINDOWS.md](docs/PARAKEET-WINDOWS.md) for model setup.
 
@@ -37,8 +38,14 @@ app. A startup self-test must exercise the published executable after packaging 
   UI Automation is not a substitute.
 - Keep native model loading and inference off the keyboard hook thread.
 - Dispatch background transcript updates onto Avalonia's UI thread.
-- Parakeet TDT 110M uses CPU inference, four threads, 80 features, and `nemo_transducer`.
-  `packaging/model-manifest.json` pins its assets and configuration.
+- The CPU model, Parakeet TDT 110M, uses CPU inference, four threads, 80 features,
+  `nemo_transducer` and 15-second segments. `packaging/model-manifest.json` pins it. It ships
+  in the installer and is served on every PC without the GPU model.
+- The GPU model, Qwen3-ASR 1.7B Q4_K_M, uses the pinned transcribe.cpp Vulkan runtime on a
+  discrete GPU, four threads, decoder context 1024, 8-second segments and the Silero speech
+  detector. `packaging/accuracy-model-manifest.json` pins it. It is served when it is installed
+  in the data profile's `models/qwen3-asr-1.7b` and loads; it loads before the key is armed and
+  stays loaded. A failed load falls back to the CPU model for that session. No setting chooses.
 - Preserve the versions in `Directory.Packages.props` unless updating dependencies is
   part of the requested work. sherpa-onnx provides its own ONNX Runtime.
 
@@ -52,9 +59,15 @@ amber indicates attention. Keep dictation in the tray and preserve native Window
 ## Verify the affected behavior
 
 Use `dotnet build Freehand.sln -c Release --no-incremental -warnaserror` for compiler and
-analyzer validation. Run the existing tests after behavior changes. Use the published
-executable's `--selftest` for packaging checks. Tests that take over the desktop run only with
-`FREEHAND_DESKTOP_TESTS=1`. Never set it on Sam's machine; CI runs them. Hardware claims require an actual microphone,
+analyzer validation. Run the existing tests after behavior changes. For speech, cleanup,
+formatting, and performance changes, run the headless benchmark `pwsh -File ./scripts/benchmark.ps1`
+and report its accuracy, latency, and memory gates. It replays the own-voice test set and opens no window. Use the published
+executable's `--selftest` for packaging checks and `--performance-check OUTPUT` for speech
+performance. These checks and `verify.ps1` are headless; verify with them. Never open a
+development preview (`dev.ps1`, `dev-accuracy.ps1`) or run the desktop delivery benchmark on
+Sam's machine unless Sam asks. They, the app's other windowed modes, and the tests that take over
+the desktop refuse to start without `FREEHAND_DESKTOP_TESTS=1`. Never set it on Sam's machine;
+CI runs them. Hardware claims require an actual microphone,
 physical hotkey, and delivery into a foreground text field.
 
 ## Migration baseline

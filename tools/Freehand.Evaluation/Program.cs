@@ -40,6 +40,8 @@ internal static partial class Program
                 || expectedTicks > observedTicks + TimeSpan.FromSeconds(2).Ticks)) return 2;
             return await SpeechWorker.RunAsync(args[1], args[2], parentId, portable ? observedTicks : expectedTicks).ConfigureAwait(false);
         }
+        if (args is ["benchmark", ..]) return await Benchmark.MainAsync(args[1..]).ConfigureAwait(false);
+        if (args is ["bootstrap", ..]) return PairedBootstrap.Run(args[1..]);
         if (args is ["--selftest"])
         {
             var peak = new MemoryPeak();
@@ -147,8 +149,7 @@ internal static partial class Program
         var failures = new List<string>();
         using var models = new ModelResolver(modelDirectory, cacheDirectory: Path.Combine(outputDirectory, "verification"));
         var speechLauncher = new ExecutableLauncher(executable, Path.Combine(outputDirectory, "worker-profile"), portableWorker);
-        await using var speech = new SpeechWorkerClient(speechLauncher, models,
-            new WorkerOptions { PrepareWhileActive = ModelResolver.UsesAcceleratedModel });
+        await using var speech = new SpeechWorkerClient(speechLauncher, models);
         speech.SetIdleTimeout(Timeout.InfiniteTimeSpan);
         using var totalMonitorStop = new CancellationTokenSource();
         var totalPeak = new MemoryPeak();
@@ -179,7 +180,7 @@ internal static partial class Program
                     var injector = new CountingInjector();
                     var completed = new TaskCompletionSource<DictationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
                     await using var engine = new DictationEngine(capture, key, observed, injector, () => [],
-                        options: new DictationOptions { MaxSegmentSeconds = ModelResolver.PreferredMaxSegmentSeconds });
+                        options: new DictationOptions { MaxSegmentSeconds = ModelResolver.CpuModel.PreferredMaxSegmentSeconds });
                     engine.Completed += (_, result) => completed.TrySetResult(result);
                     using var monitorStop = new CancellationTokenSource();
                     var peak = new MemoryPeak();
@@ -258,7 +259,7 @@ internal static partial class Program
         return failures.Count == 0 ? 0 : 1;
     }
 
-    private static async Task<(DictationResult? Result, string? Failure)> WaitForCompletionAsync(
+    internal static async Task<(DictationResult? Result, string? Failure)> WaitForCompletionAsync(
         DictationEngine engine, Task<DictationResult> completed, TimeSpan timeout)
     {
         var released = Stopwatch.GetTimestamp();
@@ -288,7 +289,9 @@ internal static partial class Program
                 if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(expected.GetString(), StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Recording checksum mismatch: " + id);
             }
-            return new Clip(id, path, reference);
+            return new Clip(id, path, reference,
+                element.TryGetProperty("category", out var category) ? category.GetString() : null,
+                element.TryGetProperty("cleanedReference", out var cleaned) ? cleaned.GetString() : null);
         }).ToArray();
     }
 
@@ -329,7 +332,7 @@ internal static partial class Program
     [GeneratedRegex(@"[^\p{L}\p{N}]+", RegexOptions.CultureInvariant)]
     private static partial Regex NonWords();
     private static string[] Words(string text) => NonWords().Replace(text.Normalize(NormalizationForm.FormC).ToLowerInvariant().Replace("'", string.Empty, StringComparison.Ordinal).Replace("’", string.Empty, StringComparison.Ordinal), " ").Split(' ', StringSplitOptions.RemoveEmptyEntries);
-    private static WordScore Score(string reference, string actual)
+    internal static WordScore Score(string reference, string actual)
     {
         var expected = Words(reference);
         var observed = Words(actual);
@@ -348,7 +351,7 @@ internal static partial class Program
         var result = costs[expected.Length, observed.Length];
         return new WordScore(expected.Length, result.Substitutions, result.Deletions, result.Insertions);
     }
-    private static WordScore Aggregate(IEnumerable<WordScore> scores) => scores.Aggregate(new WordScore(0, 0, 0, 0), (sum, value) => new WordScore(sum.ReferenceWords + value.ReferenceWords, sum.Substitutions + value.Substitutions, sum.Deletions + value.Deletions, sum.Insertions + value.Insertions));
+    internal static WordScore Aggregate(IEnumerable<WordScore> scores) => scores.Aggregate(new WordScore(0, 0, 0, 0), (sum, value) => new WordScore(sum.ReferenceWords + value.ReferenceWords, sum.Substitutions + value.Substitutions, sum.Deletions + value.Deletions, sum.Insertions + value.Insertions));
     private static double? Percentile(IEnumerable<double> samples, double fraction)
     {
         var sorted = samples.Order().ToArray();
@@ -380,10 +383,11 @@ internal static partial class Program
     }
 }
 
-internal sealed record Clip(string Id, string AudioPath, string Reference);
+internal sealed record Clip(string Id, string AudioPath, string Reference, string? Category = null, string? CleanedReference = null);
 internal sealed record WordScore(int ReferenceWords, int Substitutions, int Deletions, int Insertions)
 {
     public double? WordErrorRate => ReferenceWords == 0 ? null : (Substitutions + Deletions + Insertions) / (double)ReferenceWords;
+    public double? Accuracy => 1 - WordErrorRate;
 }
 internal sealed record MemoryBreakdown(long HostWorkingSetBytes, long SpeechWorkingSetBytes);
 internal sealed record MemorySample(long PeakSummedWorkingSetBytes, long? PeakSummedPrivateCommitBytes)
@@ -414,6 +418,8 @@ internal sealed record Report(DateTimeOffset At, string Executable, string Execu
     public string? MemoryObserverProfile { get; init; }
 }
 [JsonSerializable(typeof(Report))]
+[JsonSerializable(typeof(BenchmarkReport))]
+[JsonSerializable(typeof(BootstrapResult))]
 [JsonSourceGenerationOptions(WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 internal sealed partial class EvaluationJsonContext : JsonSerializerContext;
 
@@ -497,7 +503,7 @@ internal sealed class LinuxResidentReader : IDisposable
     public void Dispose() { _handle?.Dispose(); _handle = null; }
 }
 
-internal sealed class ObservedTranscriber(SpeechWorkerClient speech) : ISpeechSession
+internal sealed class ObservedTranscriber(ISpeechSession speech) : ISpeechSession
 {
     internal List<string> Pieces { get; } = [];
     public ModelState State => speech.State;
@@ -591,6 +597,8 @@ internal sealed class ExecutableLauncher(string executable, string dataDirectory
         if (portableWorker && Path.GetFileNameWithoutExtension(startExecutable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             start.ArgumentList.Add(Program.ResearchWorkerAssemblyPath);
         start.Environment["FREEHAND_DATA_DIRECTORY"] = dataDirectory;
+        // A host error, such as a missing runtime, must never show a dialog on the desktop.
+        start.Environment["DOTNET_DISABLE_GUI_ERRORS"] = "1";
         foreach (var argument in new[] { portableWorker ? "--portable-speech-worker" : "--speech-worker", pipeName, secret, Environment.ProcessId.ToString(CultureInfo.InvariantCulture), parent.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture) }) start.ArgumentList.Add(argument);
         var process = Process.Start(start) ?? throw new IOException("Worker did not start.");
         Interlocked.Increment(ref _generation);
