@@ -18,7 +18,10 @@ public sealed class SettingsView : UserControl
 {
     private readonly AppSettings _settings;
     private readonly Composition? _composition;
-    private readonly bool _keepModelResident;
+    private readonly bool? _servesGpuModel;
+    private readonly TextBlock _modelName = Panels.Text("");
+    private readonly Border _idleRow;
+    private readonly Border _residencyRow;
     private readonly HotkeyEditor _key;
     private readonly ToggleSwitch _inject = Switch("Insert text into the focused app");
     private readonly ToggleSwitch _history = Switch("Keep transcript history");
@@ -40,10 +43,13 @@ public sealed class SettingsView : UserControl
     /// <summary>Builds settings using the existing persistence and preference coordinator.</summary>
     public SettingsView(AppSettings settings, Composition? composition = null) : this(settings, composition, composition) { }
 
-    internal SettingsView(AppSettings settings, Composition? composition, IHotkeyRecorder? recorder, bool? keepModelResident = null)
+    internal SettingsView(AppSettings settings, Composition? composition, IHotkeyRecorder? recorder, bool? servesGpuModel = null)
     {
         _settings = settings; _composition = composition;
-        _keepModelResident = keepModelResident ?? ModelResolver.UsesAcceleratedModel;
+        _servesGpuModel = servesGpuModel;
+        // The GPU model stays loaded, so the idle timeout applies to the CPU model only.
+        _idleRow = SettingRow("Release model after idle minutes", _idle);
+        _residencyRow = SettingRow("Model residency", Panels.Text("While Freehand is open"));
         _key = new HotkeyEditor(recorder, keys => Save(_settings.Data with { PushToTalkKey = keys[0], PushToTalkKeys = keys.ToArray() }));
         AutomationProperties.SetName(_idle, "Release model after idle minutes");
         _warning.Foreground = Tokens.Brushes.Attention; _error.Foreground = Tokens.Brushes.Attention;
@@ -71,9 +77,7 @@ public sealed class SettingsView : UserControl
                     Group("System", new StackPanel { Children =
                     {
                         SettingRow("Start at Windows login", _login),
-                        _keepModelResident
-                            ? SettingRow("Model residency", Panels.Text("While Freehand is open"))
-                            : SettingRow("Release model after idle minutes", _idle),
+                        _idleRow, _residencyRow,
                     } }),
                     Group("Models", BuildModelsSection()),
                     Group("Updates", new StackPanel { Spacing = Tokens.Space.Base, Children =
@@ -141,7 +145,7 @@ public sealed class SettingsView : UserControl
         repair.IsEnabled = logs.IsEnabled = _composition is not null;
         return new StackPanel { Spacing = Tokens.Space.Base, Children =
         {
-            StatusRow(Panels.Text(ModelResolver.DisplayName), _modelStatus), _modelError,
+            StatusRow(_modelName, _modelStatus), _modelError,
             new Expander { Header = "Manage", HorizontalAlignment = HorizontalAlignment.Stretch,
                 Content = new WrapPanel { ItemSpacing = Tokens.Space.Snug, LineSpacing = Tokens.Space.Snug, Children =
                 {
@@ -153,13 +157,18 @@ public sealed class SettingsView : UserControl
     private void UpdateModelStatus()
     {
         _key.IsEnabled = _composition is null || _composition.IsDictationReady;
-        var located = _composition?.Models.ResolvedDirectory ?? _settings.Data.ModelDirectory ?? Path.Combine(AppContext.BaseDirectory, "models", ModelResolver.DirectoryName);
-        var found = _composition?.Models.IsVerified ?? ParakeetTranscriber.IsComplete(located);
+        var gpu = _servesGpuModel ?? _composition?.UsesGpuModel == true;
+        _modelName.Text = gpu ? ModelResolver.GpuModel.Name : ModelResolver.CpuModel.Name;
+        _idleRow.IsVisible = !gpu; _residencyRow.IsVisible = gpu;
+        // The GPU model's files are verified when it loads; a failure serves the CPU model instead.
+        var located = gpu ? ServedSpeech.InstalledGpuDirectory
+            : _composition?.Models.ResolvedDirectory ?? _settings.Data.ModelDirectory ?? Path.Combine(AppContext.BaseDirectory, "models", ModelResolver.DirectoryName);
+        var found = gpu || (_composition?.Models.IsVerified ?? ParakeetTranscriber.IsComplete(located));
         var state = _composition?.Speech?.State ?? Freehand.Abstractions.ModelState.Unloaded;
         var preparing = _composition?.IsPreparingSpeech == true;
         _modelStatus.Text = preparing ? "Preparing speech model" : found ? state switch
         {
-            Freehand.Abstractions.ModelState.Unloaded => _keepModelResident ? "Installed · preparing" : "Installed · loads when you dictate",
+            Freehand.Abstractions.ModelState.Unloaded => gpu ? "Installed · preparing" : "Installed · loads when you dictate",
             Freehand.Abstractions.ModelState.Ready => "Installed · loaded",
             Freehand.Abstractions.ModelState.Starting or Freehand.Abstractions.ModelState.Loading => "Installed · preparing",
             Freehand.Abstractions.ModelState.Stopping => "Installed · releasing memory",

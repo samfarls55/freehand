@@ -102,16 +102,19 @@ public sealed class MainWindowTests
         finally { window.Close(); }
     }
 
-    [AvaloniaFact]
-    public void Resident_model_settings_show_the_actual_policy_without_an_ineffective_idle_control()
+    [AvaloniaTheory]
+    [InlineData(true, "Qwen3-ASR 1.7B")]
+    [InlineData(false, "Parakeet TDT 110M")]
+    public void Settings_name_the_served_model_and_offer_the_idle_timeout_only_for_the_CPU_model(bool gpu, string name)
     {
         using var data = new UiData();
-        var view = new SettingsView(data.Settings, null, null, keepModelResident: true);
+        var view = new SettingsView(data.Settings, null, null, servesGpuModel: gpu);
         var window = new Window { Content = view }; window.Show();
         try
         {
-            view.GetVisualDescendants().OfType<NumericUpDown>().ShouldBeEmpty();
-            view.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "While Freehand is open").ShouldBeTrue();
+            view.GetVisualDescendants().OfType<NumericUpDown>().Any(control => control.IsEffectivelyVisible).ShouldBe(!gpu);
+            view.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "While Freehand is open" && t.IsEffectivelyVisible).ShouldBe(gpu);
+            view.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == name && t.IsEffectivelyVisible).ShouldBeTrue();
             data.Settings.Data.IdleModelMinutes.ShouldBe(5);
         }
         finally { window.Close(); }

@@ -149,8 +149,7 @@ internal static partial class Program
         var failures = new List<string>();
         using var models = new ModelResolver(modelDirectory, cacheDirectory: Path.Combine(outputDirectory, "verification"));
         var speechLauncher = new ExecutableLauncher(executable, Path.Combine(outputDirectory, "worker-profile"), portableWorker);
-        await using var speech = new SpeechWorkerClient(speechLauncher, models,
-            new WorkerOptions { PrepareWhileActive = ModelResolver.UsesAcceleratedModel });
+        await using var speech = new SpeechWorkerClient(speechLauncher, models);
         speech.SetIdleTimeout(Timeout.InfiniteTimeSpan);
         using var totalMonitorStop = new CancellationTokenSource();
         var totalPeak = new MemoryPeak();
@@ -181,7 +180,7 @@ internal static partial class Program
                     var injector = new CountingInjector();
                     var completed = new TaskCompletionSource<DictationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
                     await using var engine = new DictationEngine(capture, key, observed, injector, () => [],
-                        options: new DictationOptions { MaxSegmentSeconds = ModelResolver.PreferredMaxSegmentSeconds });
+                        options: new DictationOptions { MaxSegmentSeconds = ModelResolver.CpuModel.PreferredMaxSegmentSeconds });
                     engine.Completed += (_, result) => completed.TrySetResult(result);
                     using var monitorStop = new CancellationTokenSource();
                     var peak = new MemoryPeak();

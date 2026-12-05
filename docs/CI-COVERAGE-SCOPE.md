@@ -54,6 +54,7 @@ generated framework implementation while retaining the production timeout.
 
 The desktop lifecycle replay also applies a missing model directory and a changed
 idle timeout, waits for the actual preferences queue, then restores the original
-settings in a finally block. Both public CPU and missing-asset GPU profiles run in
-CI. This covers preference application and unavailable-model UI without pretending
+settings in a finally block. CI runs it twice: with the CPU model only, and with a
+damaged GPU model in the data profile, which falls back to the CPU model. This covers
+preference application, unavailable-model UI and the GPU fallback without pretending
 to verify native GPU inference.

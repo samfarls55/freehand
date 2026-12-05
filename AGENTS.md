@@ -1,7 +1,8 @@
 # Working on Freehand for Windows
 
-This project contains the Windows implementation of Freehand. Use Parakeet through
-sherpa-onnx for speech recognition. The solution, source, and tests are at the project root.
+This project contains the Windows implementation of Freehand. Speech recognition uses
+Parakeet through sherpa-onnx on the CPU, or Qwen3-ASR through transcribe.cpp on a discrete
+Vulkan GPU. The solution, source, and tests are at the project root.
 Read [README.md](README.md) for build commands and
 [docs/PARAKEET-WINDOWS.md](docs/PARAKEET-WINDOWS.md) for model setup.
 
@@ -37,8 +38,14 @@ app. A startup self-test must exercise the published executable after packaging 
   UI Automation is not a substitute.
 - Keep native model loading and inference off the keyboard hook thread.
 - Dispatch background transcript updates onto Avalonia's UI thread.
-- Parakeet TDT 110M uses CPU inference, four threads, 80 features, and `nemo_transducer`.
-  `packaging/model-manifest.json` pins its assets and configuration.
+- The CPU model, Parakeet TDT 110M, uses CPU inference, four threads, 80 features,
+  `nemo_transducer` and 15-second segments. `packaging/model-manifest.json` pins it. It ships
+  in the installer and is served on every PC without the GPU model.
+- The GPU model, Qwen3-ASR 1.7B Q4_K_M, uses the pinned transcribe.cpp Vulkan runtime on a
+  discrete GPU, four threads, decoder context 1024, 8-second segments and the Silero speech
+  detector. `packaging/accuracy-model-manifest.json` pins it. It is served when it is installed
+  in the data profile's `models/qwen3-asr-1.7b` and loads; it loads before the key is armed and
+  stays loaded. A failed load falls back to the CPU model for that session. No setting chooses.
 - Preserve the versions in `Directory.Packages.props` unless updating dependencies is
   part of the requested work. sherpa-onnx provides its own ONNX Runtime.
 

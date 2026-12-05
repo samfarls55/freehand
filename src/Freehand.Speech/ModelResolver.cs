@@ -5,39 +5,24 @@ using Freehand.Abstractions;
 
 namespace Freehand.Speech;
 
-/// <summary>Verified Parakeet assets shared by desktop, worker and installer checks.</summary>
+/// <summary>Verified speech model assets shared by desktop, worker and installer checks.</summary>
 public sealed class ModelResolver : IModelAssets, IDisposable
 {
-    /// <summary>Whether this isolated development process selects the GPU accuracy candidate.</summary>
-    public static bool UsesAcceleratedModel { get; } = ReadProfile();
-    private static bool ReadProfile()
+    /// <summary>The bundled CPU model: Parakeet TDT 110M on sherpa-onnx. Every PC can run it.</summary>
+    public static ModelManifest CpuModel { get; } = LoadManifest("Freehand.ModelManifest.json");
+    /// <summary>The GPU model, served on a discrete Vulkan GPU when it is installed in the data profile.</summary>
+    public static ModelManifest GpuModel { get; } = LoadManifest("Freehand.AccuracyModelManifest.json");
+    /// <summary>Pinned upstream revision of the CPU model.</summary>
+    public static string Version => CpuModel.Version;
+    /// <summary>Folder for the bundled CPU model.</summary>
+    public static string DirectoryName => CpuModel.DirectoryName;
+    /// <summary>Mel feature count required by the CPU model's encoder.</summary>
+    public static int FeatureDimension => CpuModel.FeatureDimension;
+    /// <summary>Assets required by the CPU model.</summary>
+    public static IReadOnlyList<string> RequiredFiles { get; } = CpuModel.Files.Select(asset => asset.Name).ToArray();
+    private static ModelManifest LoadManifest(string resource)
     {
-        var profile = Environment.GetEnvironmentVariable("FREEHAND_MODEL_PROFILE");
-        if (string.IsNullOrEmpty(profile)) return false;
-        if (profile != "accuracy-vulkan" || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FREEHAND_DATA_DIRECTORY")))
-            throw new InvalidDataException("The GPU accuracy profile requires an isolated development data directory.");
-        return true;
-    }
-    /// <summary>Pinned upstream revision.</summary>
-    public static string Version => Selected.Version;
-    /// <summary>Folder for the single bundled model.</summary>
-    public static string DirectoryName => Selected.DirectoryName;
-    /// <summary>Mel feature count required by the pinned encoder.</summary>
-    public static int FeatureDimension => Selected.FeatureDimension;
-    /// <summary>The selected model's name for settings and measurements.</summary>
-    public static string DisplayName => Selected.Name;
-    /// <summary>Maximum progressive segment duration preferred by the selected model.</summary>
-    public static int PreferredMaxSegmentSeconds => Selected.PreferredMaxSegmentSeconds;
-    /// <summary>Decoder context setting of the selected model; zero when the model has none.</summary>
-    public static int DecoderContext => Selected.DecoderContext;
-    /// <summary>The model this process selects by default.</summary>
-    public static ModelManifest Selected { get; } = LoadManifest();
-    /// <summary>Assets required by the selected pinned model.</summary>
-    public static IReadOnlyList<string> RequiredFiles { get; } = Selected.Files.Select(asset => asset.Name).ToArray();
-    private static ModelManifest LoadManifest()
-    {
-        using var stream = typeof(ModelResolver).Assembly.GetManifestResourceStream(UsesAcceleratedModel
-            ? "Freehand.AccuracyModelManifest.json" : "Freehand.ModelManifest.json") ?? throw new InvalidDataException("Missing manifest");
+        using var stream = typeof(ModelResolver).Assembly.GetManifestResourceStream(resource) ?? throw new InvalidDataException("Missing manifest");
         return JsonSerializer.Deserialize(stream, ModelJsonContext.Default.ModelManifest) ?? throw new InvalidDataException("Invalid manifest");
     }
     /// <summary>The pinned model this resolver verifies.</summary>
@@ -55,7 +40,7 @@ public sealed class ModelResolver : IModelAssets, IDisposable
     /// <summary>Creates the shared resolver.</summary>
     public ModelResolver(string? customPath = null, string? baseDirectory = null, string? cacheDirectory = null, ModelManifest? manifest = null)
     {
-        Manifest = manifest ?? Selected;
+        Manifest = manifest ?? CpuModel;
         BundledDirectory = Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "models", Manifest.DirectoryName);
         ResolvedDirectory = ResolvePath(customPath);
         var developmentData = Environment.GetEnvironmentVariable("FREEHAND_DATA_DIRECTORY");
@@ -143,7 +128,7 @@ public sealed record ModelManifest(string Version, string DirectoryName, int Fea
     int DecoderContext = 0, string? DisplayName = null, string? VoiceActivityModel = null, int PreferredMaxSegmentSeconds = 15,
     string Runtime = "cpu")
 {
-    /// <summary>Whether the model runs on a discrete Vulkan GPU. It never falls back to the CPU.</summary>
+    /// <summary>Whether the model runs on a discrete Vulkan GPU. Its worker never runs it on the CPU.</summary>
     public bool UsesGpu => Runtime == "vulkan";
     /// <summary>The model's name for settings and measurements.</summary>
     public string Name => DisplayName ?? "Parakeet TDT 110M";

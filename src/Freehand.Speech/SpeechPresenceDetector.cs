@@ -54,7 +54,9 @@ internal sealed class SpeechPresenceDetector : IDisposable
         var normalized = _normalized.AsSpan(0, source.Length);
         for (var index = 0; index < source.Length; index++) normalized[index] = (float)(source[index] * gain);
         Native.ParamsInit(out var options);
-        options.MinimumSpeechMilliseconds = 0; // Retain short yes/no utterances.
+        // Silero's own 250 ms default. Shorter detections are clicks and taps: on silence the GPU model
+        // writes a word for them. The shortest one-word dictations on Sam's test set detect at about 350 ms.
+        options.MinimumSpeechMilliseconds = 250;
         // A whole-clip run resets recurrent state before every request.
         fixed (float* input = normalized) Check(Native.Run(_session, input, normalized.Length, ref options));
         Native.ResultInit(out var result);

@@ -1,0 +1,104 @@
+using Freehand.Abstractions;
+using Freehand.Core;
+using Freehand.Speech;
+
+namespace Freehand.App;
+
+/// <summary>
+/// The speech session dictation uses. It serves the GPU model when that model is installed and loads
+/// on a discrete Vulkan GPU, and the CPU model otherwise. A failed GPU load switches to the CPU model
+/// for the rest of the app session. There is no setting for the choice.
+/// </summary>
+internal sealed class ServedSpeech : ISpeechSession
+{
+    private readonly ISpeechSession _cpu;
+    private readonly Action<string> _log;
+    private ISpeechSession? _gpu;
+
+    /// <summary>Where the GPU model is installed: the data profile, never the installer.</summary>
+    internal static string InstalledGpuDirectory => Path.Combine(AppDataPaths.DirectoryPath, "models", ModelResolver.GpuModel.DirectoryName);
+
+    /// <param name="cpu">The CPU model's session.</param>
+    /// <param name="gpu">The GPU model's session, or null when the GPU model is not installed.</param>
+    /// <param name="log">Writes fixed reason codes to the diagnostic log.</param>
+    internal ServedSpeech(ISpeechSession cpu, ISpeechSession? gpu, Action<string> log)
+    {
+        _cpu = cpu; _gpu = gpu; _log = log;
+        _cpu.Changed += OnChanged;
+        if (_gpu is not null) _gpu.Changed += OnChanged;
+    }
+
+    /// <summary>Whether the GPU model is served. False after a fallback.</summary>
+    internal bool UsesGpu => _gpu is not null;
+    /// <summary>The served model.</summary>
+    internal ModelManifest Model => UsesGpu ? ModelResolver.GpuModel : ModelResolver.CpuModel;
+    /// <summary>The served model's session.</summary>
+    internal ISpeechSession Active => _gpu ?? _cpu;
+    /// <summary>The CPU model's session, which owns the configurable model folder.</summary>
+    internal ISpeechSession Cpu => _cpu;
+
+    /// <summary>
+    /// Loads the GPU model and holds it while arming the key, so dictation is never offered before
+    /// the model is ready. When it fails to load, the CPU model is served instead and the key arms
+    /// at once; the CPU model loads when dictation starts.
+    /// </summary>
+    internal async Task<bool> ServeAsync(Func<bool> arm, CancellationToken cancellationToken)
+    {
+        if (_gpu is not { } gpu) return arm();
+        await gpu.BeginWorkAsync(cancellationToken).ConfigureAwait(false);
+        string reason;
+        try
+        {
+            try
+            {
+                if (await gpu.LoadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return arm();
+                }
+                reason = "ModelUnverified";
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                reason = e.GetType().Name;
+            }
+        }
+        finally { gpu.FinishWork(); }
+        _log("speech-gpu-fallback-" + reason);
+        _gpu = null;
+        gpu.Changed -= OnChanged;
+        await gpu.DisposeAsync().ConfigureAwait(false);
+        Changed?.Invoke(this, EventArgs.Empty);
+        return arm();
+    }
+
+    private void OnChanged(object? sender, EventArgs e) => Changed?.Invoke(this, EventArgs.Empty);
+
+    /// <inheritdoc />
+    public ModelState State => Active.State;
+    /// <inheritdoc />
+    public bool IsReady => Active.IsReady;
+    /// <inheritdoc />
+    public event EventHandler? Changed;
+    /// <inheritdoc />
+    public bool SupportsBiasPhrase(string phrase) => Active.SupportsBiasPhrase(phrase);
+    /// <inheritdoc />
+    public ValueTask BeginWorkAsync(CancellationToken cancellationToken) => Active.BeginWorkAsync(cancellationToken);
+    /// <inheritdoc />
+    public void FinishWork() => Active.FinishWork();
+    /// <inheritdoc />
+    public ValueTask<bool> LoadAsync(CancellationToken cancellationToken) => Active.LoadAsync(cancellationToken);
+    /// <inheritdoc />
+    public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken) =>
+        Active.TranscribeAsync(samples, biasPhrases, cancellationToken);
+    /// <inheritdoc />
+    public ValueTask ResetAsync(CancellationToken cancellationToken) => Active.ResetAsync(cancellationToken);
+    /// <summary>The idle timeout applies to the CPU model only. The GPU model stays loaded.</summary>
+    public void SetIdleTimeout(TimeSpan timeout) => _cpu.SetIdleTimeout(timeout);
+    /// <inheritdoc />
+    public async ValueTask DisposeAsync()
+    {
+        if (_gpu is not null) await _gpu.DisposeAsync().ConfigureAwait(false);
+        await _cpu.DisposeAsync().ConfigureAwait(false);
+    }
+}
