@@ -27,7 +27,7 @@ public sealed class PerformanceTests : IDisposable
         set.Add("slow", "short", "one two", audio: TestSetFolder.Tone(1.5)).Add("slowest", "short", "one two", audio: TestSetFolder.Tone(2)).Write();
         var speech = new TimedSpeech("one two", seconds => seconds switch { < 1.25 => 0, < 1.75 => 300, _ => 600 });
 
-        var passing = await RunAsync(speech, NoReserves with { DeliveryReserveMilliseconds = 150 });
+        var passing = await RunAsync(speech, NoReserves with { DeliveryReserveMilliseconds = 50 });
         var failing = await RunAsync(speech, NoReserves with { DeliveryReserveMilliseconds = 250 });
 
         var row = Class(passing.Report, "10 s");
@@ -35,8 +35,8 @@ public sealed class PerformanceTests : IDisposable
         Assert.InRange(row.GetProperty("P95Milliseconds").GetDouble(), 300, 450);
         Assert.InRange(row.GetProperty("MaxMilliseconds").GetDouble(), 600, 750);
         Assert.InRange(row.GetProperty("P50Milliseconds").GetDouble(), 0, 150);
-        Assert.Equal(150, row.GetProperty("DeliveryReserveMilliseconds").GetDouble());
-        Assert.Equal(row.GetProperty("P95Milliseconds").GetDouble() + 150, row.GetProperty("GatedP95Milliseconds").GetDouble());
+        Assert.Equal(50, row.GetProperty("DeliveryReserveMilliseconds").GetDouble());
+        Assert.Equal(row.GetProperty("P95Milliseconds").GetDouble() + 50, row.GetProperty("GatedP95Milliseconds").GetDouble());
         Assert.True(Gate(passing.Report, "latency 10 s").GetProperty("Passed").GetBoolean());
         Assert.Equal(0, passing.ExitCode);
         Assert.Equal(500, Gate(failing.Report, "latency 10 s").GetProperty("Limit").GetDouble());
@@ -156,6 +156,35 @@ public sealed class PerformanceTests : IDisposable
         Assert.Contains("e085b3b", recorded.GetProperty("Build").GetString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_full_run_on_battery_marks_every_latency_gate_as_not_counted()
+    {
+        new TestSetFolder(TestSet)
+            .Add("short", "short", "one two")
+            .Add("thirty", "thirty-seconds", "one two", audio: TestSetFolder.Tone(12))
+            .Write();
+        // A reserve this large fails every latency class.
+        var slow = NoReserves with { DeliveryReserveMilliseconds = 2000 };
+        var speech = new TimedSpeech("one two", _ => 0);
+
+        var battery = await RunAsync(speech, slow, full: true, conditions: OnPower("battery"));
+        var mains = await RunAsync(speech, slow, full: true, conditions: OnPower("AC"));
+
+        var gates = battery.Report.GetProperty("Gates").EnumerateArray().ToDictionary(
+            gate => gate.GetProperty("Name").GetString()!, gate => gate.TryGetProperty("NotCounted", out var why) ? why.GetString() : null);
+        Assert.Equal(new Dictionary<string, string?>
+        {
+            ["accuracy"] = null, ["latency 10 s"] = "battery power", ["latency 30 s"] = "battery power", ["memory"] = null,
+        }, gates);
+        Assert.All(battery.Report.GetProperty("Gates").EnumerateArray().Where(gate => gate.GetProperty("Name").GetString()!.StartsWith("latency", StringComparison.Ordinal)),
+            gate => Assert.False(gate.GetProperty("Passed").GetBoolean()));
+        Assert.Equal(0, battery.ExitCode);
+        Assert.Equal(1, mains.ExitCode);
+    }
+
+    private static RunConditions OnPower(string power) =>
+        new("1.0.0+abc123", new SpeechModel("Parakeet TDT 110M", "parakeet/v1", "cpu", 15, 0), "none", power, OtherFreehandRunning: false);
+
     private static IEnumerable<string> Replayed(JsonElement report) =>
         report.GetProperty("Performance").GetProperty("Trials").EnumerateArray().Select(trial => trial.GetProperty("Id").GetString()!);
 
@@ -166,15 +195,15 @@ public sealed class PerformanceTests : IDisposable
         report.GetProperty("Gates").EnumerateArray().Single(gate => gate.GetProperty("Name").GetString() == name);
 
     private async Task<(int ExitCode, JsonElement Report)> RunAsync(ISpeechSession speech, Reserves reserves, bool full = false,
-        IMemoryProbe? memory = null, bool gpuModel = false)
+        IMemoryProbe? memory = null, bool gpuModel = false, RunConditions? conditions = null)
     {
         var options = new BenchmarkOptions(TestSet, Output)
         {
             Reserves = reserves, FullLatency = full, RecordingSpeed = false, GpuModel = gpuModel,
-            Memory = memory ?? new ScriptedMemory(new MemoryReading([], null)),
+            Memory = memory ?? new ScriptedMemory(new MemoryReading([], null)), Conditions = conditions,
         };
         var outcome = await Benchmark.RunAsync(options, speech, new RecordingScorer(), TextWriter.Null);
-        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(outcome.ReportPath));
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(outcome.ReportPath!));
         return (outcome.ExitCode, document.RootElement.Clone());
     }
 }

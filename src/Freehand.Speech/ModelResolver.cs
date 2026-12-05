@@ -28,7 +28,8 @@ public sealed class ModelResolver : IModelAssets, IDisposable
     public static string DisplayName => Manifest.DisplayName ?? "Parakeet TDT 110M";
     /// <summary>Maximum progressive segment duration preferred by the selected model.</summary>
     public static int PreferredMaxSegmentSeconds => Manifest.PreferredMaxSegmentSeconds;
-    internal static int DecoderContext => Manifest.DecoderContext;
+    /// <summary>Decoder context setting of the selected model; zero when the model has none.</summary>
+    public static int DecoderContext => Manifest.DecoderContext;
     internal static string? VoiceActivityModel => Manifest.VoiceActivityModel;
     private static readonly ModelManifest Manifest = LoadManifest();
     /// <summary>Assets required by the selected pinned model.</summary>

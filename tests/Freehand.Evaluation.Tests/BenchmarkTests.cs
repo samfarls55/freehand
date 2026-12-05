@@ -171,7 +171,7 @@ public sealed class BenchmarkTests : IDisposable
     {
         var outcome = await Benchmark.RunAsync(new BenchmarkOptions(TestSet, Output) { Split = split, IncludeText = includeText },
             speech, scorer, TextWriter.Null);
-        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(outcome.ReportPath));
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(outcome.ReportPath!));
         return (outcome.ExitCode, document.RootElement.Clone());
     }
 }

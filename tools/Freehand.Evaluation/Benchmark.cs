@@ -24,9 +24,13 @@ internal sealed record BenchmarkOptions(string TestSet, string Output)
     public bool RecordingSpeed { get; init; } = true;
     public bool GpuModel { get; init; }
     public IMemoryProbe Memory { get; init; } = new ProcessMemoryProbe(() => null, gpu: null);
+    public RunConditions? Conditions { get; init; }
+    /// <summary>An earlier benchmark report to compare this run with.</summary>
+    public string? Baseline { get; init; }
 }
 
-internal sealed record BenchmarkOutcome(int ExitCode, string ReportPath);
+/// <summary>The exit code, and the report path unless the run was refused before it started.</summary>
+internal sealed record BenchmarkOutcome(int ExitCode, string? ReportPath);
 
 /// <summary>Scores reference and actual text pairs with a content-preserving metric.</summary>
 internal interface IContentScorer
@@ -48,7 +52,7 @@ internal static class Benchmark
 
     internal static async Task<int> MainAsync(string[] args)
     {
-        string? app = null, model = null, python = null, output = null;
+        string? app = null, model = null, python = null, output = null, baseline = null;
         var testSet = DefaultTestSet;
         var split = Split.Tuning;
         var includeText = false;
@@ -66,17 +70,19 @@ internal static class Benchmark
                 case "--split": split = ParseSplit(args[++index]); break;
                 case "--include-text": includeText = true; break;
                 case "--full": full = true; break;
+                case "--compare": baseline = Path.GetFullPath(args[++index]); break;
                 case "--completion-timeout-seconds": timeoutSeconds = int.Parse(args[++index], CultureInfo.InvariantCulture); break;
                 default: throw new ArgumentException("Unknown benchmark option: " + args[index]);
             }
         }
         if (app is null || model is null || python is null || output is null)
         {
-            Console.Error.WriteLine("Usage: Freehand.Evaluation benchmark --app APP --model MODEL --python PYTHON --output DIR [--test-set DIR] [--split tuning|held-out|all] [--full] [--include-text] [--completion-timeout-seconds N]");
+            Console.Error.WriteLine("Usage: Freehand.Evaluation benchmark --app APP --model MODEL --python PYTHON --output DIR [--test-set DIR] [--split tuning|held-out|all] [--include-text] [--full] [--completion-timeout-seconds N] [--compare EARLIER-REPORT]");
             return 2;
         }
         if (timeoutSeconds is < 1 or > 300) throw new ArgumentException("Completion timeout must be 1-300 seconds.");
         if (!File.Exists(app)) throw new FileNotFoundException("Worker executable missing", app);
+        var conditions = RunConditions.Read(app);
         var run = Path.Combine(output, DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + SplitName(split));
         Directory.CreateDirectory(run);
         using var models = new ModelResolver(model, cacheDirectory: Path.Combine(run, "verification"));
@@ -88,7 +94,7 @@ internal static class Benchmark
         var options = new BenchmarkOptions(testSet, run)
         {
             Split = split, IncludeText = includeText, CompletionTimeout = TimeSpan.FromSeconds(timeoutSeconds),
-            Speech = new SpeechBuild(app, Sha256(app), model),
+            Speech = new SpeechBuild(app, Sha256(app), model), Conditions = conditions, Baseline = baseline,
             Reserves = Reserves.Load(Path.Combine(AppContext.BaseDirectory, "reserves.json")),
             FullLatency = full,
             GpuModel = ModelResolver.UsesAcceleratedModel,
@@ -112,6 +118,14 @@ internal static class Benchmark
             using var document = JsonDocument.Parse(File.ReadAllText(path));
             return Program.ReadManifest(document.RootElement, options.TestSet);
         }).ToArray();
+        var manifestFiles = manifests.Select(path => new ManifestFile(path, Sha256(path))).ToArray();
+        using var earlier = options.Baseline is null ? null : JsonDocument.Parse(File.ReadAllText(options.Baseline));
+        var refusal = earlier is null ? null : Comparison.Refusal(options.Baseline!, earlier.RootElement, SplitName(options.Split), manifestFiles);
+        if (refusal is not null)
+        {
+            await console.WriteLineAsync(refusal).ConfigureAwait(false);
+            return new BenchmarkOutcome(2, null);
+        }
         Directory.CreateDirectory(options.Output);
 
         await using var memory = new MemorySampler(options.Memory);
@@ -126,13 +140,17 @@ internal static class Benchmark
         var performance = new PerformancePhase(options.RecordingSpeed ? "recording-speed replay" : "accelerated replay", options.FullLatency,
             options.Reserves, latency, await memory.StopAsync(options.GpuModel, options.Reserves.InterfaceAllowanceBytes).ConfigureAwait(false), latencyTrials);
         Gate[] gates = [new("accuracy", ">=", AccuracyTarget, accuracy.Overall.Final.Accuracy, accuracy.Overall.Passed), .. Performance.Gates(performance)];
-        var passed = failures.Count == 0 && gates.All(gate => gate.Passed);
+        gates = options.Conditions?.Count(gates) ?? gates;
+        var passed = failures.Count == 0 && RunConditions.Passed(gates);
         var report = new BenchmarkReport(DateTimeOffset.UtcNow, SplitName(options.Split), options.TestSet,
-            manifests.Select(path => new ManifestFile(path, Sha256(path))).ToArray(), options.Speech, initialLoadMilliseconds,
-            accuracy, gates, failures.ToArray(), passed) { Performance = performance };
+            manifestFiles, options.Speech, initialLoadMilliseconds,
+            accuracy, gates, failures.ToArray(), passed) { Conditions = options.Conditions, Performance = performance };
+        if (earlier is not null)
+            report = report with { Comparison = Comparison.Of(options.Baseline!, earlier.RootElement,
+                JsonSerializer.SerializeToElement(report, EvaluationJsonContext.Default.BenchmarkReport)) };
         var reportPath = Path.Combine(options.Output, "report.json");
         await File.WriteAllTextAsync(reportPath, JsonSerializer.Serialize(report, EvaluationJsonContext.Default.BenchmarkReport), cancellationToken).ConfigureAwait(false);
-        await console.WriteAsync(Table(report).AppendLine("Report: " + reportPath).ToString()).ConfigureAwait(false);
+        await console.WriteAsync(report.Conditions?.Line() + Table(report).Append(report.Comparison?.Table()).AppendLine("Report: " + reportPath)).ConfigureAwait(false);
         return new BenchmarkOutcome(passed ? 0 : 1, reportPath);
     }
 
@@ -235,7 +253,8 @@ internal static class Benchmark
             $"silence          {silence.Length,5} clips, {silence.Count(clip => clip.Deliveries > 0)} produced text");
         table.Append(Performance.Table(report.Performance));
         foreach (var gate in report.Gates)
-            table.AppendLine(CultureInfo.InvariantCulture, $"Gate {gate.Name} {gate.Rule} {gate.Limit}: {(gate.Passed ? "pass" : "FAIL")}");
+            table.AppendLine(CultureInfo.InvariantCulture,
+                $"Gate {gate.Name} {gate.Rule} {gate.Limit}: {(gate.Passed ? "pass" : "FAIL")}{(gate.NotCounted is null ? "" : ", not counted: " + gate.NotCounted)}");
         foreach (var failure in report.Failures) table.AppendLine("Failure: " + failure);
         table.AppendLine(report.Passed ? "Benchmark passed." : "Benchmark failed.");
         return table;
@@ -303,7 +322,11 @@ internal sealed class FrozenScorer(string python, string script, string director
 
 internal sealed record SpeechBuild(string Executable, string ExecutableSha256, string ModelDirectory);
 internal sealed record ManifestFile(string Path, string Sha256);
-internal sealed record Gate(string Name, string Rule, double Limit, double? Measured, bool Passed);
+internal sealed record Gate(string Name, string Rule, double Limit, double? Measured, bool Passed)
+{
+    /// <summary>Why this result does not count toward the targets, when it does not.</summary>
+    public string? NotCounted { get; init; }
+}
 internal sealed record CategoryAccuracy(string Category, int Clips, WordScore Final, WordScore Raw, bool Passed);
 internal sealed record ClipAccuracy(string Id, string Category, double AudioSeconds, WordScore? Final, WordScore? Raw,
     int Deliveries, double? CompleteMilliseconds, string? Failure)
@@ -318,5 +341,7 @@ internal sealed record AccuracyPhase(string Metric, JsonElement? ScorerProvenanc
 internal sealed record BenchmarkReport(DateTimeOffset At, string Split, string TestSet, ManifestFile[] Manifests, SpeechBuild? Speech,
     double InitialLoadMilliseconds, AccuracyPhase Accuracy, Gate[] Gates, string[] Failures, bool Passed)
 {
+    public RunConditions? Conditions { get; init; }
+    public Comparison? Comparison { get; init; }
     public required PerformancePhase Performance { get; init; }
 }

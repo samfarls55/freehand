@@ -43,7 +43,7 @@ near 15 minutes. `-Full` replays every spoken clip at recording speed.
   percentile plus the delivery reserve at 500, 1000 and 1500 ms. Longer clips are reported only.
 - **Memory** is the highest simultaneous sum of speech worker working sets and shared GPU memory,
   sampled every 10 ms from before the model loads to the end of the run, plus the interface
-  allowance, gated below 700,000,000 bytes. The allowance stands in for the whole desktop
+  allowance, gated at 700,000,000 bytes. The allowance stands in for the whole desktop
   process, so the benchmark's own process is reported and not added. Dedicated VRAM and private
   commit are reported and never gated. GPU gauges come from the app's PDH reader. Missing GPU
   telemetry while a GPU model is active fails the memory gate.
@@ -52,6 +52,23 @@ The paste and the desktop interface can't be measured without a window. Their re
 [`reserves.json`](reserves.json) with the date, build and runs that produced them. Recalibrate
 them with one desktop delivery benchmark run when delivery or the desktop interface changes.
 The exit code is non-zero when any gate fails.
+
+The report records the conditions of the run: the app's build, the speech model with its
+profile, segment length and decoder setting, the GPU (from `nvidia-smi`), AC or battery power,
+and whether another Freehand process was running when it started. On battery, latency gates
+are marked not counted and don't fail the run, because a laptop GPU slows down on battery.
+
+To see whether a change helped or hurt, pass an earlier report:
+
+```powershell
+pwsh -File scripts/benchmark.ps1 -Compare artifacts/benchmark/<time>-tuning/report.json
+```
+
+The console and the JSON `Comparison` then show the earlier value, the new value, the change
+and better, worse or same for every gate both reports carry (overall accuracy, each latency
+class, memory) and for accuracy in each category. A report from a different split or a
+different test set (its manifest hashes differ) is refused before any clip is replayed, with
+exit code 2.
 
 Prepare 60 public English read-speech clips with pinned source and audio hashes:
 

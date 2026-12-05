@@ -9,7 +9,8 @@ param(
     [string]$ModelSource,
     [string]$Dotnet,
     [switch]$IncludeText,
-    [switch]$Full
+    [switch]$Full,
+    [string]$Compare
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
 $dotnetPath = Resolve-FreehandDotnet $Dotnet
@@ -53,6 +54,7 @@ $arguments = @((Join-Path $evaluation 'bin/Release/net10.0/Freehand.Evaluation.d
 if ($TestSet) { $arguments += @('--test-set', (Resolve-Path -LiteralPath $TestSet).Path) }
 if ($IncludeText) { $arguments += '--include-text' }
 if ($Full) { $arguments += '--full' }
+if ($Compare) { $arguments += @('--compare', (Resolve-Path -LiteralPath $Compare).Path) }
 # The app build is framework-dependent. Its worker runs on the same .NET as the SDK.
 $env:DOTNET_ROOT = Split-Path -Parent $dotnetPath
 $env:DOTNET_ROOT_X64 = $env:DOTNET_ROOT
