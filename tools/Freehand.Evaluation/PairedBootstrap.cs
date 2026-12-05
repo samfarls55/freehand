@@ -73,7 +73,7 @@ internal static class PairedBootstrap
     /// <summary>Final-text errors per spoken clip. Silence clips carry no word score and are left out.</summary>
     private static Dictionary<string, (int Words, int Errors)> Errors(JsonElement report) =>
         report.GetProperty("Accuracy").GetProperty("Clips").EnumerateArray()
-            .Where(clip => clip.GetProperty("Final").ValueKind == JsonValueKind.Object)
+            .Where(clip => clip.TryGetProperty("Final", out _))
             .ToDictionary(clip => clip.GetProperty("Id").GetString()!, clip =>
             {
                 var final = clip.GetProperty("Final");

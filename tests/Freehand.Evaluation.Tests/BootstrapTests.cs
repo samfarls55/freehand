@@ -54,7 +54,7 @@ public sealed class BootstrapTests
             {"Accuracy":{"Clips":[
               {"Id":"a","Final":{"ReferenceWords":10,"Substitutions":0,"Deletions":0,"Insertions":0}},
               {"Id":"b","Final":{"ReferenceWords":10,"Substitutions":0,"Deletions":0,"Insertions":0}},
-              {"Id":"silence-01","Final":null}]}}
+              {"Id":"silence-01"}]}}
             """).RootElement;
 
         Assert.Equal(2, PairedBootstrap.Compare(baseline, withSilence, 1, 100).Clips);
