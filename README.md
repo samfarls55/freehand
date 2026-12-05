@@ -135,6 +135,8 @@ Anthropic
 
 Recognition uses up to 40 distinct dictionary phrases. Phrases longer than 256 characters, characters outside the model's English vocabulary, and reserved native syntax such as `/` and `:` are excluded from biasing. Literal replacement rules still apply to those entries.
 
+The GPU model sometimes answers short audio with the dictionary list itself. When a segment comes back with two or more dictionary phrases back to back in dictionary order, Freehand recognizes it again without biasing.
+
 ### Numbers and currency
 
 Freehand formats unambiguous English numbers, dollar amounts, cents, decimals, and percentages after transcription. For example, `twenty five dollars` becomes `$25`, and `twenty five percent` becomes `25%`. It preserves small standalone words such as `one` in `one step at a time`.
