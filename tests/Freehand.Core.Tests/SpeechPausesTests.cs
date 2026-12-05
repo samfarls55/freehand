@@ -62,8 +62,7 @@ public sealed class SpeechPausesTests
         pieces[3].Audio.Length.ShouldBe(AudioChunk.SampleRate + SpeechPauses.BridgeSideSamples);
     }
 
-    // A tone at speech level, and room noise well under it.
-    // A tone with the given RMS level.
+    // A tone at the given RMS level, and room noise well under speech.
     private static float[] Speech(double seconds, float level = 0.1f) => Enumerable.Range(0, (int)(seconds * AudioChunk.SampleRate))
         .Select(i => level * MathF.Sqrt(2) * MathF.Sin(i * 0.1f)).ToArray();
 
