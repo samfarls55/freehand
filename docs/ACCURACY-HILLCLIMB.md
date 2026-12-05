@@ -45,6 +45,85 @@ Frozen and committed before any held-out run. Each gets exactly one held-out run
 | Qwen3-ASR 1.7B Q8_0 | 8 s | 1024 |
 | Parakeet TDT 0.6B v2 Q8_0 | 30 s | none |
 
+### Held-out results
+
+One run per frozen candidate on the 37 held-out clips (36 spoken, 609 words, one silence clip), `-Split held-out`, build `99e6e01`, AC power. Latency is the gated 95th percentile including the 65 ms delivery reserve; memory includes the 345 MB interface allowance.
+
+| Candidate | Final accuracy | Errors | Raw | 10 s | 30 s | 60 s | Memory | VRAM | Outcome |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Parakeet TDT 110M, CPU, 15 s | 91.63% | 51 | 92.23% | 228 ms | 345 ms | 344 ms | 676 MB | 0 | baseline |
+| **Qwen3-ASR 1.7B Q4_K_M, 8 s** | **96.39%** | **22** | 96.12% | 467 ms | 503 ms | 390 ms | 591 MB | 1.72 GB | **winner** |
+| Qwen3-ASR 1.7B Q8_0, 8 s | 96.06% | 24 | 95.79% | **531 ms** | 514 ms | 445 ms | 585 MB | 2.59 GB | dropped: 10 s latency |
+| Parakeet TDT 0.6B v2 Q8_0, 30 s | 92.61% | 45 | 92.72% | 280 ms | 572 ms | 491 ms | 570 MB | 0.93 GB | passes gates |
+
+No candidate produced text on the held-out silence clip. None reached the 99.5% target.
+
+Report SHA-256 (`artifacts/benchmark/<run>/report.json`):
+
+| Run | SHA-256 |
+|---|---|
+| CPU, `20261204-205623-held-out` | `3683fde4ae45579febd200e28d71dacac7cdb15f0c57ec3c311d9d4a556040e1` |
+| Q4, `20261204-210023-held-out` | `f590a5d5ad76d9b6eb7d217cbf2f61f7034248ba244b057bee5a299b0c506bc4` |
+| Q8, `20261204-210437-held-out` | `30164ab7d8940e7aab0f565897035386817a0efb704e25b599e4818a257aa033` |
+| Parakeet v2, `20261204-210855-held-out` | `79e853596436def2e7f04644746017b9662dff31dd361a81adeadc33ed83af72` |
+
+### Decision
+
+**Qwen3-ASR 1.7B Q4_K_M with 8-second segments and decoder context 1024 replaces the CPU model on machines with a discrete Vulkan GPU.** It is the most accurate candidate left after the gates, and its error reduction against the CPU baseline on the held-out clips excludes zero.
+
+Paired clip bootstrap of final-text errors against the CPU baseline (`Freehand.Evaluation bootstrap`, 36 spoken clips, 10,000 resamples, seed 20261030, 95% interval by nearest rank):
+
+| Candidate | Errors removed | Relative | Per word | 95% interval, per word |
+|---|---:|---:|---:|---|
+| **Q4, 8 s** | 29 (51 to 22) | 56.9% | 4.76 points | **2.11 to 10.59 points** |
+| Q8, 8 s (dropped) | 27 | 52.9% | 4.43 points | 1.80 to 10.16 points |
+| Parakeet v2, 30 s | 6 | 11.8% | 0.99 points | -0.61 to 3.52 points |
+
+The winner's segment length and decoder context are in `packaging/accuracy-model-manifest.json`. The CPU model, its 15-second segments and every non-GPU machine are unchanged.
+
+### Dictionary bias on the winner
+
+Sam's dictionary (`%LOCALAPPDATA%\Freehand\dictionary.txt`, 3 entries, SHA-256 `9AF85CF4CEDEEE335F896C0D2A8AB75BD672E5D0C8DC5CFE9DA5C5D8072A1435`) names terms that occur in two clips, `names-06` (tuning) and `names-16` (held-out). Both ran with the dictionary off and on through `-TestSet` on a folder holding only those clips, `-AccuracyOnly`, after the decision; nothing was tuned on them.
+
+| Run | Dictionary-term clips (20 words) | Tuning split (2,109 words) |
+|---|---:|---:|
+| Dictionary off | 18/20, 2 substitutions, both on dictionary terms | 93 errors, 95.59% |
+| Dictionary on | **20/20** | 93 errors, 95.59% |
+
+Raw recognition also went from 2 errors to 0, so the bias phrases fixed the terms, not the corrections. On the whole tuning split the dictionary moved one error from `edges` to `technical` and changed nothing else. Bias phrases help on the GPU model. With only two term clips this shows the mechanism works; it is not a measured rate. Reports: off `60ad5f6a779f073f0ef0309e174152f81657c8607d9ec85b93133ea8883403a0`, on `f1eef4d7f33d78d6bbc710f37fedc18cfe796810b0838a709825f97d50517c22`, tuning on `8b51e4c4815db40940a37b4945844d106bf250588ef653aa2d509bf57ede389e`.
+
+### Remaining errors on the winner
+
+Held-out, final text, by category:
+
+| Category | Clips | Words | Sub | Del | Ins | Accuracy |
+|---|---:|---:|---:|---:|---:|---:|
+| contrast | 3 | 20 | 0 | 1 | 0 | 95.00% |
+| disfluency | 3 | 16 | 2 | 0 | 1 | 81.25% |
+| edges | 2 | 11 | 1 | 1 | 0 | 81.82% |
+| homophones | 3 | 23 | 0 | 0 | 0 | 100.00% |
+| names | 4 | 34 | 2 | 0 | 0 | 94.12% |
+| numbers | 5 | 48 | 2 | 2 | 1 | 89.58% |
+| say-fast | 1 | 11 | 0 | 0 | 0 | 100.00% |
+| say-quietly | 1 | 7 | 0 | 0 | 0 | 100.00% |
+| short | 3 | 5 | 0 | 0 | 0 | 100.00% |
+| sixty-seconds | 1 | 164 | 0 | 0 | 0 | 100.00% |
+| technical | 5 | 40 | 1 | 0 | 0 | 97.50% |
+| ten-seconds | 3 | 68 | 3 | 1 | 0 | 94.12% |
+| thirty-seconds | 2 | 162 | 0 | 2 | 2 | 97.53% |
+| **overall** | **36** | **609** | **11** | **7** | **4** | **96.39%** |
+
+By kind, the 22 errors are:
+
+- **Function words and contractions (10).** Small words dropped, added or swapped, and contractions expanded or collapsed. Most sit in the longer clips. The model reads fluently and smooths what was said.
+- **Spoken versus written form (6).** Times, currency, units and language names come out in spoken form, or a symbol loses its spacing. These are formatting misses on correct recognition, in the numbers, technical and disfluency categories.
+- **Product names (3).** Two product names misheard in two clips. The dictionary fixes them when the names are in it.
+- **Acoustic misrecognition (3).** One clip with swapped and misheard words.
+
+Two further notes for a fine-tuning spec. The 8-second segments cut long dictations mid-sentence, and the model then punctuates each segment as its own sentence; the scorer ignores punctuation, so this does not show in the accuracy figures. Both Qwen models produced text on the tuning silence clip `silence-03` at every setting; the held-out silence clip stayed empty.
+
+## Public-speech hill climb, October 30, 2026
+
 Development status, October 30, 2026. Frozen source `b270da9`, **Qwen3-ASR 1.7B Q4_K_M**, scored **2.7173% normalized WER on the main fresh LibriSpeech 400** and **5.7823% on the separate fresh FLEURS 50**. The unchanged scorer gives **3.0955% across all 450**, with zero operational failures. The secondary set missed 5%; the candidate does not establish under 5% across every dataset or Sam's conversational dictation. Its complete desktop performance run passed the provisional ready-state latency and system RAM limits. On those same 450 recordings, the CPU baseline scored 4.1658%: the candidate made 102 fewer errors, a 25.69% reduction (paired recording bootstrap 95% interval 16.21–34.91%).
 
 The working limits are **650,000,000 bytes of system RAM** and **700 ms from release to complete text receipt**. The new GPU policy applies that latency budget after the app reports ready; model startup is measured separately. The original fresh-worker 700 ms failure remains unresolved and recorded. These are provisional engineering limits: Wispr Flow has not been measured on this laptop, and Sam's microphone accuracy is unmeasured. See the [accuracy plan](DICTATION-ACCURACY-PLAN.md).
