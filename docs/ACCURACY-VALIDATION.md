@@ -75,7 +75,7 @@ Probe sources, exact revisions, hashes and results remain under
 
 ## Delivery and memory measurement
 
-`--desktop-delivery-benchmark OUTPUT` requires an isolated data directory. It
+`--desktop-delivery-benchmark OUTPUT` requires `FREEHAND_DESKTOP_TESTS=1` and an isolated data directory. It
 starts after the Avalonia main window opens, runs the real native speech worker,
 and confirms complete text in an owned Windows EDIT control. It includes 50 warm
 dictations, fresh-worker 1/3/10-second recordings, crash recovery, timeout

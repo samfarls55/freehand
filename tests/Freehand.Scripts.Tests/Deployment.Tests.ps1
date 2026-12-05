@@ -6,6 +6,7 @@ BeforeAll {
     $script:originalLocalData = $env:LOCALAPPDATA
     $script:originalProfile = $env:FREEHAND_DATA_DIRECTORY
     $script:originalReleaseVersion = $env:FREEHAND_RELEASE_VERSION
+    $script:originalDesktopOptIn = $env:FREEHAND_DESKTOP_TESTS
     $script:sdk = Join-Path $fixtureRoot 'sdk/dotnet.ps1'
     New-Item -ItemType Directory -Path (Split-Path -Parent $sdk) -Force | Out-Null
     @'
@@ -27,6 +28,7 @@ if ($CliArguments[0] -eq 'publish') {
 
 BeforeEach {
     $env:FREEHAND_RELEASE_VERSION = $null
+    $env:FREEHAND_DESKTOP_TESTS = $null
     Set-Location -LiteralPath $fixtureRoot
     $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
     $env:FREEHAND_DATA_DIRECTORY = 'previous-profile'
@@ -58,6 +60,7 @@ AfterEach {
     $env:LOCALAPPDATA = $originalLocalData
     $env:FREEHAND_DATA_DIRECTORY = $originalProfile
     $env:FREEHAND_RELEASE_VERSION = $originalReleaseVersion
+    $env:FREEHAND_DESKTOP_TESTS = $originalDesktopOptIn
     $env:FREEHAND_TEST_FAIL_COMMAND = $null
     $env:FREEHAND_TEST_SETUP_EXIT = $null
     $env:FREEHAND_TEST_RUNNING_PATH = $null
@@ -292,7 +295,12 @@ Describe 'Development launch' {
         $env:FREEHAND_DATA_DIRECTORY | Should-Be 'previous-profile'
     }
 
+    It 'refuses to open <Script> without the desktop opt-in' -ForEach @(@{ Script = 'dev.ps1' }, @{ Script = 'dev-accuracy.ps1' }) {
+        { & (Join-Path $scripts $Script) -Dotnet $sdk -ModelSource $model } | Should-Throw '*FREEHAND_DESKTOP_TESTS=1*'
+    }
+
     It 'refuses a second hotkey owner and stops after a compiler failure' {
+        $env:FREEHAND_DESKTOP_TESTS = '1'
         $env:FREEHAND_TEST_RUNNING_PATH = 'somewhere/Freehand.App.exe'
         { & (Join-Path $scripts 'dev.ps1') -Dotnet $sdk -ModelSource $model } | Should-Throw '*Quit Freehand*'
         $env:FREEHAND_TEST_FAIL_COMMAND = 'build'

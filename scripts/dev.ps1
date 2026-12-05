@@ -5,6 +5,9 @@ param(
     [switch]$BuildOnly
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
+if (-not $BuildOnly -and $env:FREEHAND_DESKTOP_TESTS -ne '1') {
+    throw 'This script opens windows on the desktop. Use -BuildOnly, or set FREEHAND_DESKTOP_TESTS=1 to run it.'
+}
 $dotnetPath = Resolve-FreehandDotnet $Dotnet
 if (-not $BuildOnly -and (Get-Process -Name Freehand.App -ErrorAction SilentlyContinue)) {
     throw 'Quit Freehand from its tray menu before opening the development app. Only one copy can own the dictation hotkey.'
