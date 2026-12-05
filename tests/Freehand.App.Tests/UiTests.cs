@@ -243,6 +243,30 @@ public sealed class MainWindowTests
     }
 
     [AvaloniaFact]
+    public void Switch_knob_travels_the_full_track_when_clicked()
+    {
+        using var data = new UiData(); data.Seed();
+        var window = data.Window(); window.Show();
+        try
+        {
+            window.ShowSection("Settings"); window.UpdateLayout();
+            var toggle = window.GetVisualDescendants().OfType<ToggleSwitch>().First(t => t.IsChecked == false);
+            var track = toggle.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "OuterBorder");
+            var knob = toggle.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>().Single(e => e.Name == "SwitchKnobOn");
+            track.Bounds.Size.ShouldBe(new Size(Tokens.Size.SwitchWidth, Tokens.Size.SwitchHeight));
+            var center = track.TranslatePoint(new Point(track.Bounds.Width / 2, track.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(center, MouseButton.Left); window.MouseUp(center, MouseButton.Left);
+            toggle.IsChecked.ShouldBe(true);
+            var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(500);
+            while (DateTime.UtcNow < deadline) { Thread.Sleep(16); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
+            window.UpdateLayout();
+            var right = knob.TranslatePoint(new Point(knob.Bounds.Width, 0), track)!.Value.X;
+            right.ShouldBe(Tokens.Size.SwitchWidth - (Tokens.Size.SwitchHeight - Tokens.Size.SwitchKnob) / 2, 0.5);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public void Row_hover_fades_in_the_wash_without_passing_through_a_lighter_color()
     {
         using var data = new UiData(); data.Seed();
