@@ -18,6 +18,12 @@ internal sealed record BenchmarkOptions(string TestSet, string Output)
     public bool IncludeText { get; init; }
     public TimeSpan CompletionTimeout { get; init; } = TimeSpan.FromSeconds(180);
     public SpeechBuild? Speech { get; init; }
+    public Reserves Reserves { get; init; } = new(0, 0, "none", "none", "No reserves given.");
+    /// <summary>Replays every clip at recording speed instead of the default subset.</summary>
+    public bool FullLatency { get; init; }
+    public bool RecordingSpeed { get; init; } = true;
+    public bool GpuModel { get; init; }
+    public IMemoryProbe Memory { get; init; } = new ProcessMemoryProbe(() => null, gpu: null);
 }
 
 internal sealed record BenchmarkOutcome(int ExitCode, string ReportPath);
@@ -46,6 +52,7 @@ internal static class Benchmark
         var testSet = DefaultTestSet;
         var split = Split.Tuning;
         var includeText = false;
+        var full = false;
         var timeoutSeconds = 180;
         for (var index = 0; index < args.Length; index++)
         {
@@ -58,13 +65,14 @@ internal static class Benchmark
                 case "--test-set": testSet = Path.GetFullPath(args[++index]); break;
                 case "--split": split = ParseSplit(args[++index]); break;
                 case "--include-text": includeText = true; break;
+                case "--full": full = true; break;
                 case "--completion-timeout-seconds": timeoutSeconds = int.Parse(args[++index], CultureInfo.InvariantCulture); break;
                 default: throw new ArgumentException("Unknown benchmark option: " + args[index]);
             }
         }
         if (app is null || model is null || python is null || output is null)
         {
-            Console.Error.WriteLine("Usage: Freehand.Evaluation benchmark --app APP --model MODEL --python PYTHON --output DIR [--test-set DIR] [--split tuning|held-out|all] [--include-text] [--completion-timeout-seconds N]");
+            Console.Error.WriteLine("Usage: Freehand.Evaluation benchmark --app APP --model MODEL --python PYTHON --output DIR [--test-set DIR] [--split tuning|held-out|all] [--full] [--include-text] [--completion-timeout-seconds N]");
             return 2;
         }
         if (timeoutSeconds is < 1 or > 300) throw new ArgumentException("Completion timeout must be 1-300 seconds.");
@@ -75,11 +83,16 @@ internal static class Benchmark
         var launcher = new ExecutableLauncher(app, Path.Combine(run, "worker-profile"), portableWorker: false);
         await using var speech = new SpeechWorkerClient(launcher, models, new WorkerOptions { PrepareWhileActive = ModelResolver.UsesAcceleratedModel });
         speech.SetIdleTimeout(Timeout.InfiniteTimeSpan);
+        using var gpu = Performance.CreateGpuMemoryReader(Path.GetDirectoryName(app)!);
         var scorer = new FrozenScorer(python, Path.Combine(AppContext.BaseDirectory, "score_reports.py"), run, includeText);
         var options = new BenchmarkOptions(testSet, run)
         {
             Split = split, IncludeText = includeText, CompletionTimeout = TimeSpan.FromSeconds(timeoutSeconds),
             Speech = new SpeechBuild(app, Sha256(app), model),
+            Reserves = Reserves.Load(Path.Combine(AppContext.BaseDirectory, "reserves.json")),
+            FullLatency = full,
+            GpuModel = ModelResolver.UsesAcceleratedModel,
+            Memory = new ProcessMemoryProbe(() => speech.WorkerId, gpu),
         };
         return (await RunAsync(options, speech, scorer, Console.Out).ConfigureAwait(false)).ExitCode;
     }
@@ -101,17 +114,22 @@ internal static class Benchmark
         }).ToArray();
         Directory.CreateDirectory(options.Output);
 
+        await using var memory = new MemorySampler(options.Memory);
         var loadStarted = Stopwatch.GetTimestamp();
         if (!await speech.LoadAsync(cancellationToken).ConfigureAwait(false)) throw new IOException("The speech model did not load.");
         var initialLoadMilliseconds = Stopwatch.GetElapsedTime(loadStarted).TotalMilliseconds;
 
         var failures = new List<string>();
         var accuracy = await AccuracyAsync(clips, speech, scorer, options, failures, cancellationToken).ConfigureAwait(false);
-        Gate[] gates = [new("accuracy", ">=", AccuracyTarget, accuracy.Overall.Final.Accuracy, accuracy.Overall.Passed)];
+        var (latency, latencyTrials) = await Performance.LatencyAsync(
+            clips.Zip(accuracy.Clips, (clip, result) => (clip, result.AudioSeconds)).ToArray(), speech, options, failures).ConfigureAwait(false);
+        var performance = new PerformancePhase(options.RecordingSpeed ? "recording-speed replay" : "accelerated replay", options.FullLatency,
+            options.Reserves, latency, await memory.StopAsync(options.GpuModel, options.Reserves.InterfaceAllowanceBytes).ConfigureAwait(false), latencyTrials);
+        Gate[] gates = [new("accuracy", ">=", AccuracyTarget, accuracy.Overall.Final.Accuracy, accuracy.Overall.Passed), .. Performance.Gates(performance)];
         var passed = failures.Count == 0 && gates.All(gate => gate.Passed);
         var report = new BenchmarkReport(DateTimeOffset.UtcNow, SplitName(options.Split), options.TestSet,
             manifests.Select(path => new ManifestFile(path, Sha256(path))).ToArray(), options.Speech, initialLoadMilliseconds,
-            accuracy, gates, failures.ToArray(), passed);
+            accuracy, gates, failures.ToArray(), passed) { Performance = performance };
         var reportPath = Path.Combine(options.Output, "report.json");
         await File.WriteAllTextAsync(reportPath, JsonSerializer.Serialize(report, EvaluationJsonContext.Default.BenchmarkReport), cancellationToken).ConfigureAwait(false);
         await console.WriteAsync(Table(report).AppendLine("Report: " + reportPath).ToString()).ConfigureAwait(false);
@@ -215,6 +233,7 @@ internal static class Benchmark
         var silence = accuracy.Clips.Where(clip => clip.Final is null).ToArray();
         table.AppendLine(CultureInfo.InvariantCulture,
             $"silence          {silence.Length,5} clips, {silence.Count(clip => clip.Deliveries > 0)} produced text");
+        table.Append(Performance.Table(report.Performance));
         foreach (var gate in report.Gates)
             table.AppendLine(CultureInfo.InvariantCulture, $"Gate {gate.Name} {gate.Rule} {gate.Limit}: {(gate.Passed ? "pass" : "FAIL")}");
         foreach (var failure in report.Failures) table.AppendLine("Failure: " + failure);
@@ -297,4 +316,7 @@ internal sealed record ClipAccuracy(string Id, string Category, double AudioSeco
 internal sealed record AccuracyPhase(string Metric, JsonElement? ScorerProvenance, string ReplayMode, CategoryAccuracy Overall,
     CategoryAccuracy[] Categories, ClipAccuracy[] Clips);
 internal sealed record BenchmarkReport(DateTimeOffset At, string Split, string TestSet, ManifestFile[] Manifests, SpeechBuild? Speech,
-    double InitialLoadMilliseconds, AccuracyPhase Accuracy, Gate[] Gates, string[] Failures, bool Passed);
+    double InitialLoadMilliseconds, AccuracyPhase Accuracy, Gate[] Gates, string[] Failures, bool Passed)
+{
+    public required PerformancePhase Performance { get; init; }
+}

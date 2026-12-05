@@ -54,7 +54,7 @@ public sealed class BenchmarkTests : IDisposable
         Assert.Equal(0.75, categories["numbers"].GetProperty("Final").GetProperty("Accuracy").GetDouble());
         Assert.False(categories["numbers"].GetProperty("Passed").GetBoolean());
         Assert.Equal(0.875, accuracy.GetProperty("Overall").GetProperty("Final").GetProperty("Accuracy").GetDouble());
-        var gate = Assert.Single(run.Report.GetProperty("Gates").EnumerateArray().ToArray());
+        var gate = run.Report.GetProperty("Gates").EnumerateArray().Single(item => item.GetProperty("Name").GetString() == "accuracy");
         Assert.Equal(0.995, gate.GetProperty("Limit").GetDouble());
         Assert.False(gate.GetProperty("Passed").GetBoolean());
         Assert.Equal(1, run.ExitCode);
@@ -65,7 +65,8 @@ public sealed class BenchmarkTests : IDisposable
     {
         new TestSetFolder(TestSet).Add("names-01", "names", "one two three four").Write();
 
-        var run = await RunAsync(new ScriptedSpeech("one two three four"), new RecordingScorer());
+        // The second response serves the latency phase's replay at recording speed.
+        var run = await RunAsync(new ScriptedSpeech("one two three four", "one two three four"), new RecordingScorer());
 
         Assert.Equal(0, run.ExitCode);
         Assert.True(run.Report.GetProperty("Passed").GetBoolean());
@@ -81,7 +82,7 @@ public sealed class BenchmarkTests : IDisposable
             .Write();
         var scorer = new RecordingScorer();
 
-        var run = await RunAsync(new ScriptedSpeech("one two three four", "hello"), scorer);
+        var run = await RunAsync(new ScriptedSpeech("one two three four", "hello", "one two three four"), scorer);
 
         Assert.Equal(["silence-01: silence produced text"], run.Report.GetProperty("Failures").EnumerateArray().Select(item => item.GetString()));
         var overall = run.Report.GetProperty("Accuracy").GetProperty("Overall").GetProperty("Final");
@@ -124,7 +125,7 @@ public sealed class BenchmarkTests : IDisposable
         // The second clip's recognition fails, then fails again on the engine's automatic retry.
         var run = await RunAsync(new ScriptedSpeech("one two three four"), new RecordingScorer());
 
-        Assert.Equal(["names-02: ModelFailure"], run.Report.GetProperty("Failures").EnumerateArray().Select(item => item.GetString()));
+        Assert.Equal("names-02: ModelFailure", run.Report.GetProperty("Failures")[0].GetString());
         Assert.Equal(1, run.ExitCode);
     }
 

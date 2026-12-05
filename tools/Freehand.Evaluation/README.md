@@ -32,6 +32,27 @@ JSON report goes to ignored `artifacts/benchmark/<time>-<split>/report.json` and
 unless `-IncludeText` is given. The exit code is non-zero when the accuracy gate fails or any
 clip errors. Use `-TestSet`, `-App`, `-ModelSource` or `-Dotnet` to override the defaults.
 
+After the accuracy phase the benchmark replays clips at recording speed, so segments decode
+during recording as in real use, with the speech worker already loaded. The default subset is
+every spoken clip over 10 seconds plus the 30 longest shorter clips, which keeps the whole run
+near 15 minutes. `-Full` replays every spoken clip at recording speed.
+
+- **Latency** is push-to-talk release to the complete transcript reaching delivery. A clip
+  belongs to the smallest class that holds it: up to 10, 30 or 60 seconds. Each class reports
+  the median, the 95th percentile by nearest rank and the slowest trial, and gates the 95th
+  percentile plus the delivery reserve at 500, 1000 and 1500 ms. Longer clips are reported only.
+- **Memory** is the highest simultaneous sum of speech worker working sets and shared GPU memory,
+  sampled every 10 ms from before the model loads to the end of the run, plus the interface
+  allowance, gated below 700,000,000 bytes. The allowance stands in for the whole desktop
+  process, so the benchmark's own process is reported and not added. Dedicated VRAM and private
+  commit are reported and never gated. GPU gauges come from the app's PDH reader. Missing GPU
+  telemetry while a GPU model is active fails the memory gate.
+
+The paste and the desktop interface can't be measured without a window. Their reserves live in
+[`reserves.json`](reserves.json) with the date, build and runs that produced them. Recalibrate
+them with one desktop delivery benchmark run when delivery or the desktop interface changes.
+The exit code is non-zero when any gate fails.
+
 Prepare 60 public English read-speech clips with pinned source and audio hashes:
 
 ```powershell
