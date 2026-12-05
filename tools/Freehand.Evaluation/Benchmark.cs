@@ -22,6 +22,8 @@ internal sealed record BenchmarkOptions(string TestSet, string Output)
     public Reserves Reserves { get; init; } = new(0, 0, "none", "none", "No reserves given.");
     /// <summary>Replays every clip at recording speed instead of the default subset.</summary>
     public bool FullLatency { get; init; }
+    /// <summary>Skips the replay at recording speed, for quick setting sweeps. No latency class is gated.</summary>
+    public bool AccuracyOnly { get; init; }
     public bool RecordingSpeed { get; init; } = true;
     public bool GpuModel { get; init; }
     /// <summary>The longest segment the engine sends to the speech model while recording continues.</summary>
@@ -63,6 +65,7 @@ internal static class Benchmark
         var split = Split.Tuning;
         var includeText = false;
         var full = false;
+        var accuracyOnly = false;
         var timeoutSeconds = 180;
         for (var index = 0; index < args.Length; index++)
         {
@@ -79,6 +82,7 @@ internal static class Benchmark
                 case "--split": split = ParseSplit(args[++index]); break;
                 case "--include-text": includeText = true; break;
                 case "--full": full = true; break;
+                case "--accuracy-only": accuracyOnly = true; break;
                 case "--compare": baseline = Path.GetFullPath(args[++index]); break;
                 case "--completion-timeout-seconds": timeoutSeconds = int.Parse(args[++index], CultureInfo.InvariantCulture); break;
                 default: throw new ArgumentException("Unknown benchmark option: " + args[index]);
@@ -86,7 +90,7 @@ internal static class Benchmark
         }
         if (app is null || model is null || python is null || output is null)
         {
-            Console.Error.WriteLine("Usage: Freehand.Evaluation benchmark --app APP --model MODEL --python PYTHON --output DIR [--model-manifest FILE] [--max-segment-seconds N] [--dictionary FILE] [--test-set DIR] [--split tuning|held-out|all] [--include-text] [--full] [--completion-timeout-seconds N] [--compare EARLIER-REPORT]");
+            Console.Error.WriteLine("Usage: Freehand.Evaluation benchmark --app APP --model MODEL --python PYTHON --output DIR [--model-manifest FILE] [--max-segment-seconds N] [--dictionary FILE] [--test-set DIR] [--split tuning|held-out|all] [--include-text] [--full] [--accuracy-only] [--completion-timeout-seconds N] [--compare EARLIER-REPORT]");
             return 2;
         }
         if (timeoutSeconds is < 1 or > 300) throw new ArgumentException("Completion timeout must be 1-300 seconds.");
@@ -109,6 +113,7 @@ internal static class Benchmark
             Speech = new SpeechBuild(app, Sha256(app), model), Conditions = conditions, Baseline = baseline,
             Reserves = Reserves.Load(Path.Combine(AppContext.BaseDirectory, "reserves.json")),
             FullLatency = full,
+            AccuracyOnly = accuracyOnly,
             GpuModel = manifest.UsesGpu,
             MaxSegmentSeconds = segmentSeconds,
             Dictionary = dictionary,
@@ -160,7 +165,7 @@ internal static class Benchmark
         var (latency, latencyTrials) = await Performance.LatencyAsync(
             clips.Zip(accuracy.Clips, (clip, result) => (clip, result.AudioSeconds)).ToArray(), speech, options, dictionary, failures).ConfigureAwait(false);
         var performance = new PerformancePhase(options.RecordingSpeed ? "recording-speed replay" : "accelerated replay", options.FullLatency,
-            options.Reserves, latency, await memory.StopAsync(options.GpuModel, options.Reserves.InterfaceAllowanceBytes).ConfigureAwait(false), latencyTrials);
+            options.AccuracyOnly, options.Reserves, latency, await memory.StopAsync(options.GpuModel, options.Reserves.InterfaceAllowanceBytes).ConfigureAwait(false), latencyTrials);
         Gate[] gates = [new("accuracy", ">=", AccuracyTarget, accuracy.Overall.Final.Accuracy, accuracy.Overall.Passed), .. Performance.Gates(performance)];
         gates = options.Conditions?.Count(gates) ?? gates;
         var passed = failures.Count == 0 && RunConditions.Passed(gates);

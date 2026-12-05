@@ -88,6 +88,22 @@ public sealed class PerformanceTests : IDisposable
     }
 
     [Fact]
+    public async Task An_accuracy_only_run_replays_no_clip_at_recording_speed_and_gates_no_latency_class()
+    {
+        new TestSetFolder(TestSet)
+            .Add("short", "short", "one two")
+            .Add("thirty", "thirty-seconds", "one two", audio: TestSetFolder.Tone(12))
+            .Write();
+
+        var run = await RunAsync(new TimedSpeech("one two", _ => 0), NoReserves, accuracyOnly: true);
+
+        Assert.Empty(Replayed(run.Report));
+        Assert.True(run.Report.GetProperty("Performance").GetProperty("AccuracyOnly").GetBoolean());
+        Assert.Equal(["accuracy", "memory"], run.Report.GetProperty("Gates").EnumerateArray().Select(gate => gate.GetProperty("Name").GetString()));
+        Assert.Equal(0, run.ExitCode);
+    }
+
+    [Fact]
     public async Task Memory_is_the_highest_simultaneous_speech_working_set_and_shared_gpu_sum_plus_the_interface_allowance()
     {
         new TestSetFolder(TestSet).Add("names-01", "names", "one two").Write();
@@ -195,11 +211,11 @@ public sealed class PerformanceTests : IDisposable
         report.GetProperty("Gates").EnumerateArray().Single(gate => gate.GetProperty("Name").GetString() == name);
 
     private async Task<(int ExitCode, JsonElement Report)> RunAsync(ISpeechSession speech, Reserves reserves, bool full = false,
-        IMemoryProbe? memory = null, bool gpuModel = false, RunConditions? conditions = null)
+        IMemoryProbe? memory = null, bool gpuModel = false, RunConditions? conditions = null, bool accuracyOnly = false)
     {
         var options = new BenchmarkOptions(TestSet, Output)
         {
-            Reserves = reserves, FullLatency = full, RecordingSpeed = false, GpuModel = gpuModel,
+            Reserves = reserves, FullLatency = full, AccuracyOnly = accuracyOnly, RecordingSpeed = false, GpuModel = gpuModel,
             Memory = memory ?? new ScriptedMemory(new MemoryReading([], null)), Conditions = conditions,
         };
         var outcome = await Benchmark.RunAsync(options, speech, new RecordingScorer(), TextWriter.Null);
