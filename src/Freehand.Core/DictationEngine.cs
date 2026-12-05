@@ -302,7 +302,7 @@ public sealed class DictationEngine : IAsyncDisposable
     {
         var bias = DictionaryCorrector.BiasPhrases(entries, _speech.SupportsBiasPhrase);
         var texts = new List<(string Text, bool IsBridge)>();
-        await foreach (var piece in pieces.ConfigureAwait(false))
+        await foreach (var piece in pieces.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             var text = await _speech.TranscribeAsync(SpeechPauses.ShortenPauses(piece.Audio), bias, cancellationToken).ConfigureAwait(false);
             texts.Add((text, piece.IsBridge));
