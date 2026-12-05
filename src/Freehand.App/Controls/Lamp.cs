@@ -5,7 +5,7 @@ using Freehand.App.Design;
 
 namespace Freehand.App.Controls;
 
-/// <summary>A flat status dot, paired with text that names the state.</summary>
+/// <summary>A flat status dot, paired with text that names the state. A lit dot carries a soft halo.</summary>
 public sealed class Lamp : Control
 {
     /// <summary>Whether the status is active.</summary>
@@ -18,9 +18,13 @@ public sealed class Lamp : Control
     public Color LampColor { get => GetValue(LampColorProperty); set => SetValue(LampColorProperty, value); }
     static Lamp() => AffectsRender<Lamp>(IsLitProperty, LampColorProperty);
     /// <summary>Creates a status dot.</summary>
-    public Lamp() { Width = Tokens.Material.LampSize; Height = Tokens.Material.LampSize; }
+    public Lamp() { Width = Tokens.Material.LampSize * 2; Height = Tokens.Material.LampSize * 2; }
     /// <inheritdoc />
-    public override void Render(DrawingContext context) => context.DrawEllipse(
-        new SolidColorBrush(IsLit ? LampColor : Tokens.Colors.InkSecondary), null,
-        new Point(Bounds.Width / 2, Bounds.Height / 2), Bounds.Width / 2, Bounds.Height / 2);
+    public override void Render(DrawingContext context)
+    {
+        var center = new Point(Bounds.Width / 2, Bounds.Height / 2);
+        var radius = Tokens.Material.LampSize / 2;
+        if (IsLit) context.DrawEllipse(new SolidColorBrush(LampColor, Tokens.Material.HaloOpacity), null, center, radius * 2, radius * 2);
+        context.DrawEllipse(new SolidColorBrush(IsLit ? LampColor : Tokens.Colors.InkSecondary), null, center, radius, radius);
+    }
 }

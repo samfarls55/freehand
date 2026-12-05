@@ -12,33 +12,39 @@ colors:
   accent: "#E3DCCB"
   accent-ink: "#12110F"
   attention: "#E4B66C"
+  wash: "#191714"
 typography:
   empty:
-    fontFamily: "Segoe UI Variable, Segoe UI, sans-serif"
-    fontSize: "17px"
+    fontFamily: "Spectral, serif"
+    fontSize: "26px"
+    fontStyle: "italic"
   transcript:
-    fontFamily: "Segoe UI Variable, Segoe UI, sans-serif"
-    fontSize: "16px"
-    lineHeight: "27px"
+    fontFamily: "Spectral, serif"
+    fontSize: "18px"
+    lineHeight: "30px"
+  day:
+    fontFamily: "Spectral, serif"
+    fontSize: "17px"
+    fontStyle: "italic"
   body:
     fontFamily: "Segoe UI Variable, Segoe UI, sans-serif"
     fontSize: "15px"
   control:
     fontFamily: "Segoe UI Variable, Segoe UI, sans-serif"
     fontSize: "14px"
-  group:
-    fontFamily: "Segoe UI Variable, Segoe UI, sans-serif"
-    fontSize: "14px"
-    fontWeight: 600
   label:
     fontFamily: "Segoe UI Variable, Segoe UI, sans-serif"
     fontSize: "13px"
   timer:
     fontFamily: "Cascadia Mono, Consolas, monospace"
     fontSize: "13px"
+  time:
+    fontFamily: "Cascadia Mono, Consolas, monospace"
+    fontSize: "12px"
 rounded:
   chip: "2px"
   field: "10px"
+  row: "12px"
   panel: "14px"
   control: "19px"
   status: "22px"
@@ -98,23 +104,34 @@ components:
     backgroundColor: "{colors.accent}"
     width: "46px"
   keycap:
+    backgroundColor: "{colors.panel}"
     textColor: "{colors.muted}"
     typography: "{typography.label}"
-    rounded: "{rounded.field}"
-    padding: "4px 8px"
+    rounded: "8px"
+    padding: "2px 8px"
   record-pill:
     backgroundColor: "{colors.panel}"
     textColor: "{colors.ink}"
     typography: "{typography.control}"
-    rounded: "{rounded.status}"
+    rounded: "24px"
+    height: "48px"
+  record-pill-live:
+    backgroundColor: "{colors.record} at 12%"
+    textColor: "{colors.record}"
+  day-heading:
+    textColor: "{colors.muted}"
+    typography: "{typography.day}"
   transcript-row:
     textColor: "{colors.ink}"
     typography: "{typography.transcript}"
-    padding: "16px 0"
+    rounded: "{rounded.row}"
+    padding: "14px 12px"
+  transcript-row-hover:
+    backgroundColor: "{colors.wash}"
   settings-group:
     backgroundColor: "{colors.panel}"
     rounded: "{rounded.panel}"
-    padding: "8px 16px"
+    padding: "4px 20px"
   model-progress:
     backgroundColor: "{colors.seam}"
     textColor: "{colors.accent}"
@@ -143,8 +160,13 @@ its logo: a soft cream cursive f on warm black. The window is the logo's black,
 raised surfaces are a half-step warmer, and one cream accent carries every
 selection, primary action, toggle, and focus. Controls are soft pills. The f
 mark sits at the left of the header, and a filled swash cut from the f's
-crossbar sits under the selected tab. Windows keeps its title bar and window
-controls, and the application requests the dark Fluent theme.
+crossbar draws itself under the selected tab. Windows keeps its title bar and
+window controls, and the application requests the dark Fluent theme.
+
+Words the user said or wrote are set in Spectral, a reading serif; everything
+the application says is set in the Windows UI face. History reads like a
+journal: days are italic headings, times sit in a monospace gutter, and row
+actions appear only when a row is hovered or focused.
 
 The layout carries the meaning, so the copy stays short. There are no page
 titles, counts, entry-type labels, or helper lines. Search opens each tab, with
@@ -157,7 +179,10 @@ History. Sam selected the Compact structure on October 22, 2026. The approved
 approval; the prototype remains a throwaway interaction study. On November 19,
 2026, Sam approved a retheme of that structure toward the logo ("Retheme + cut
 copy", "Cream from the logo"), which replaced the graphite and sage palette,
-the waveform and wordmark, and the page headings. Code classes keep the Compact
+the waveform and wordmark, and the page headings. On December 5, 2026, Sam asked
+for a much stronger interface; that pass kept the palette and structure and
+added the Spectral reading face, day-grouped history, hover-revealed actions,
+the outlined Record dock, keycaps, and motion. Code classes keep the Compact
 name (`CompactTheme`, `compact-*` captures). The cassette and field-recorder
 appearance remains the confirmed anti-reference.
 
@@ -167,12 +192,13 @@ This file describes the implemented native system. Apply these values through
 keep this specification and [.impeccable/design.json](.impeccable/design.json) in
 sync with it. Earlier native evidence and adaptations are recorded in
 [compact-native.md](docs/design/compact-native.md); retheme captures are in
-`.impeccable/review/logo/`.
+`.impeccable/review/logo/`, and the December 5 captures are in `.impeccable/review/reading/`.
 
 **Key Characteristics:**
 - Warm black ground with warm cream ink; no cool grays.
 - One cream accent, used for selection, primary actions, toggles, focus, and the swash.
-- Pill buttons, 10-DIP fields, 14-DIP groups.
+- Spectral for the user's words, Segoe UI Variable for the interface.
+- Pill buttons, 10-DIP fields, 12-DIP rows, 14-DIP groups.
 - The f mark is the only brand element; there is no wordmark.
 - No page titles or filler copy; search is the first row.
 
@@ -183,15 +209,16 @@ The palette is the logo's: warm black, a slightly raised warm panel, and cream.
 | Token | Use |
 | --- | --- |
 | chassis | Main window, dialogs, floating dictation indicator, and toggle knobs when on |
-| panel | Search and text fields, ordinary buttons, the Record pill, settings groups, and feedback |
+| wash | Hovered history and dictionary rows, one half-step above chassis |
+| panel | Search and text fields, ordinary buttons, the Record pill, keycaps, settings groups, and feedback |
 | cap | Ordinary and quiet button hover, pressed, and disabled fills; field hover |
 | seam | One-DIP header and row dividers, field borders, the keycap outline, and the indicator outline |
 | ink | Main text, the selected tab, transcripts, and recording-level bars |
 | muted | Timestamps, inactive tabs, quiet actions, placeholders, group headings, toggles when off, and the unlit lamp |
 | accent | Primary pills, selected segments, toggle fills, focus borders, carets, text selection, the tab swash, and processing dots |
 | accent-ink | Text on cream fills and selected text |
-| record | Active recording lamp and the main-window recording label |
-| attention | Recovery, capture failure, empty speech, delivery failure, model problems, and validation |
+| record | Active recording lamp, the main-window recording label, and the live Record outline and 12% tint |
+| attention | Recovery, capture failure, empty speech, delivery failure, model problems, validation, and the feedback lamp |
 
 **The One Cream Rule.** Cream is the only accent. Anything chosen, primary, or
 focused is cream; everything else is warm black, warm panel, ink, or muted.
@@ -203,12 +230,17 @@ no border.
 
 ## Typography
 
-Use the Windows UI family for text and controls. The monospace family is for the
-main recording timer. There is no display or title level: the largest text is
-the 17-DIP empty-state line, and transcripts at 16 DIPs with a 27-DIP line height
-are the reading text. The selected tab is semibold. Settings group headings are
-14-DIP semibold in muted, inset 16 DIPs to align with the group's content.
-Timestamps and field labels use the 13-DIP label size in muted.
+Two faces divide the voice. Spectral, bundled under `Assets/Fonts` with its OFL
+license, sets what the user said or wrote: transcripts at 18 DIPs on a 30-DIP
+line, dictionary entries, the latest transcript in recovery feedback, and the
+dictionary editor's fields. Its italic sets day headings and settings group
+headings at 17 DIPs and empty states at 26 DIPs. A correction's heard phrase is
+italic and muted.
+
+The Windows UI family sets every control, label, and status. The selected tab is
+semibold. Field labels use the 13-DIP label size in muted. Cascadia Mono sets the
+12-DIP history times and the 13-DIP recording timer. There is no display or
+title level.
 
 The frontmatter uses `px` strings for portability. In this native specification,
 they serialize Avalonia device-independent pixels, or DIPs. Windows display
@@ -225,15 +257,19 @@ places the 30-DIP f mark at left, inset 40 DIPs, and History, Dictionary, and
 Settings tabs at the center with 4 DIPs between them. A one-DIP seam closes the
 header. The native title bar sits above it.
 
-Content has 44-DIP side gutters. Each list tab opens with its search row: 24 DIPs
-above, 12 below, the field filling the width and the tab's actions docked right
-with 8 DIPs between them. History puts its overflow menu there; Dictionary puts
-Add entry and an overflow menu holding Open dictionary.txt. Rows follow in a
-single text column with always-visible actions at the right. Older and Newer sit
+Content has 44-DIP side gutters; scroll viewers span the full window so the
+scrollbar sits at the window edge, outside the gutter. Each list tab opens with
+its search row: 24 DIPs above, 12 below, the field filling the width and the
+tab's actions docked right with 8 DIPs between them. History puts its overflow menu there; Dictionary puts
+Add entry and an overflow menu holding Open dictionary.txt. History groups rows
+under day headings (Today, Yesterday, a weekday within the week, then the date),
+each a Spectral italic label followed by a seam to the right edge. A history row
+puts its time in a 76-DIP monospace column and its text beside it; actions sit
+at the right. Older and Newer sit
 right-aligned under the list and appear only when another page exists. Settings
 scroll as one column of groups, 24 DIPs apart, with 24 DIPs above and below.
 
-The footer centers the Record pill and shows the push-to-talk key as a keycap at
+The footer centers the Record pill and shows the push-to-talk key as keycaps at
 the right. The tray Settings window reuses SettingsView in a 640 by 700 window,
 with a 540-DIP minimum width. The dictionary editor is a 500-DIP-wide owner-modal
 window whose height follows its content. The quit dialog is 440 DIPs wide with
@@ -241,17 +277,18 @@ its actions right-aligned. There are no responsive breakpoints.
 
 ## Elevation & Depth
 
-The application is flat. Depth is one tonal step (chassis to panel) and one-DIP
+The application is flat. Depth is tonal steps (chassis, wash, panel) and one-DIP
 seams. It adds no custom shadow to rows, groups, feedback, the Record pill, or the
-floating indicator. Native Fluent templates and Windows own their standard focus,
+floating indicator. A lit lamp carries a flat 20% halo of its color. Native Fluent templates and Windows own their standard focus,
 menu, and window behavior.
 
 ## Shapes
 
 Buttons are pills (radius half the 38-DIP control height). Fields and the keycap
-use 10 DIPs, settings groups and feedback 14 DIPs, and the Record pill and
-floating indicator are full capsules. Transcript and dictionary rows are square
-with a bottom seam. Recording-level bars use the 2-DIP chip radius.
+use 10 DIPs, keycaps 8 DIPs with a two-DIP bottom edge, list rows 12 DIPs, settings
+groups and feedback 14 DIPs, and the Record pill and floating indicator are full
+capsules. History and dictionary rows have no dividers; their 12-DIP hover wash
+extends 12 DIPs into the gutter so the text stays on the gutter line. Recording-level bars use the 2-DIP chip radius.
 
 The f mark is a shipping raster, `Assets/brand-mark.png`, derived from
 `Assets/app-icon.png` and drawn at 30 DIPs with high-quality interpolation. The
@@ -279,20 +316,24 @@ an outlined muted track when off. Fluent controls provide input, toggle, combo
 box, numeric input, expander, menu, and keyboard behavior. Keep icon buttons and
 unlabeled toggles named for accessibility.
 
-History rows show a muted timestamp, selectable transcript text, a quiet Copy,
-and an overflow menu. Copy briefly becomes Copied. Deletion uses the existing
-store directly.
+History rows show the time, selectable transcript text, a quiet Copy, and an
+overflow menu. Copy and overflow stay hidden until the row is hovered or holds
+keyboard focus, and fade in over 140 ms. Copy briefly becomes Copied. Deletion
+uses the existing store directly. An empty history shows the f mark at 64 DIPs
+and "Hold [keycaps] and speak" in Spectral italic, so the first screen teaches
+the shortcut.
 
-Dictionary rows show the entry at transcript size. A correction shows the heard
-phrase and arrow in muted and the written phrase in ink; a saved term shows only
-the written phrase. Disabled entries drop to 50% opacity. Each row has an enable
-toggle, Edit, and an overflow menu. The modal editor's Term and Correction choice
+Dictionary rows show the entry in Spectral at transcript size. A correction shows
+the heard phrase in muted italic, a muted arrow, and the written phrase in ink; a
+saved term shows only the written phrase. Disabled entries drop to 50% opacity.
+Each row keeps its enable toggle visible at the far right; Edit and the overflow
+menu reveal on hover or focus. The modal editor's Term and Correction choice
 is a segmented pair whose selected segment is cream; switching keeps the current
 fields. Save stays disabled until the required fields contain text. Warnings use
 amber.
 
-Settings groups are panel cards with a muted group heading above. Rows place the
-label at left and the control at right. Model status sits right-aligned
+Settings groups are panel cards with a muted Spectral italic heading above. Rows
+place the label at left and the control at right, separated by one-DIP seams. Model status sits right-aligned
 on the model's name row, muted when healthy and amber when attention is needed,
 and the model's folder, repair and log actions collapse into a Manage expander.
 On a PC with a discrete GPU, a GPU model row sits under the name row. Absent, it
@@ -306,17 +347,21 @@ idle release row shows only while the CPU model is served.
 The push-to-talk field is a bordered pill displaying the saved combination.
 Selecting it records simultaneous keys and saves after every key is released.
 Cancel appears beneath the field during capture, so Escape and Tab can be bound.
-Long combinations wrap in the field. The footer keycap truncates long
-combinations and exposes the full shortcut on hover. Capture pauses dictation and
+Long combinations wrap in the field. The footer shows one keycap per key, clips
+long combinations at its column edge, and exposes the full shortcut on hover. Capture pauses dictation and
 cancels when the view or window closes or hides.
 
-The Record pill holds the lamp, the label, live level bars, and the monospace
-timer. The lamp is muted when idle and red while recording, and the label turns
-red while recording.
+The Record pill is a 48-DIP outlined capsule holding the lamp, the label, sixteen
+live level bars, and the monospace timer. Its outline is seam at rest and muted on
+hover. While recording, the outline turns red, the fill takes a 12% red tint, the
+lamp lights red, and the label turns red. Older level bars fade toward the left
+so the trace reads as speech moving through time.
+
+Recovery and attention feedback leads with an amber lamp beside its message.
 
 The floating dictation indicator remains nonactivating and outside the taskbar.
 It is a chassis capsule with a seam outline, 208 by 44 DIPs during activity, and
-widens to 288 DIPs for attention. Recording has a red lamp and five ink bars
+widens to 288 DIPs for attention. Recording has a red lamp and seven ink bars
 driven by microphone levels. Processing has a cream lamp and three cream dots
 advanced every 180 milliseconds; this timer runs only while the indicator is
 visible and processing. Attention uses an amber lamp. Idle attention notices last
@@ -328,10 +373,19 @@ failure, and a primary Copy when a transcript is available for recovery. It also
 exposes the latest transcript when history is disabled. Keep these actions
 connected to the existing engine.
 
+## Motion
+
+Motion marks a change of place, never decoration. Selecting a tab draws its
+swash left to right over 320 ms with a cubic ease-out, like the pen stroke it
+came from, while the previous swash fades. A newly shown section settles in over
+220 ms, rising 6 DIPs from transparent. Row hover washes and action reveals take
+140 ms. Status timers keep their existing cadence.
+
 ## Do's and Don'ts
 
 - Do keep routine dictation in the tray and preserve the receiving app's focus.
 - Do use native tokens and Fluent controls when adding or changing a view.
+- Do set the user's words in Spectral and the interface in Segoe UI Variable.
 - Do use cream for every selected, primary, or focused state, and nothing else.
 - Do pair red recording and amber attention with explicit text.
 - Do preserve real history, dictionary, settings, and recovery behavior.

@@ -74,7 +74,7 @@ public sealed class SettingsView : UserControl
         _idle.ValueChanged += (_, _) => { if (!_syncing && _idle.Value is { } value) Save(_settings.Data with { IdleModelMinutes = (int)value }); };
         _modelTimer.Tick += (_, _) => UpdateModelStatus();
         Content = new ScrollViewer { HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-                Content = new StackPanel { Spacing = Tokens.Space.Wide, Margin = new Thickness(0, Tokens.Space.Wide), Children =
+                Content = new StackPanel { Spacing = Tokens.Space.Wide, Margin = new Thickness(Tokens.Space.Gutter, Tokens.Space.Wide), Children =
                 {
                     _error,
                     Group("Dictation", new StackPanel { Children =
@@ -238,7 +238,11 @@ public sealed class SettingsView : UserControl
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = Tokens.Space.Wide };
         grid.Children.Add(Panels.Text(label)); Grid.SetColumn(input, 1); grid.Children.Add(input);
-        return new Border { Padding = new Thickness(0, Tokens.Space.Base), Child = grid };
+        return new Border
+        {
+            Padding = new Thickness(0, Tokens.Space.Base + Tokens.Space.Hair), Child = grid,
+            BorderBrush = Tokens.Brushes.Seam, BorderThickness = new Thickness(0, Tokens.Border.Hairline, 0, 0),
+        };
     }
     private static Grid StatusRow(TextBlock name, TextBlock status)
     {
@@ -249,12 +253,18 @@ public sealed class SettingsView : UserControl
     }
     private static StackPanel Group(string title, Control content)
     {
-        var heading = Panels.Text(title, Tokens.Fonts.Control, muted: true);
-        heading.FontWeight = FontWeight.SemiBold; heading.Margin = new Thickness(Tokens.Space.Roomy, 0, 0, 0);
+        // Rows are divided by seams; the first row in a card needs none.
+        if (content is Panel { Children: [Border first, ..] }) first.BorderThickness = default;
+        var heading = Panels.Serif(title, Tokens.Fonts.Day, muted: true, italic: true);
+        heading.Margin = new Thickness(Tokens.Space.Tight, 0, 0, 0);
         return new StackPanel { Spacing = Tokens.Space.Snug, Children =
         {
             heading,
-            new Border { Background = Tokens.Brushes.Panel, CornerRadius = new CornerRadius(Tokens.Radius.Panel), Padding = new Thickness(Tokens.Space.Roomy, Tokens.Space.Snug), Child = content },
+            new Border
+            {
+                Background = Tokens.Brushes.Panel, CornerRadius = new CornerRadius(Tokens.Radius.Panel),
+                Padding = new Thickness(Tokens.Space.Roomy + Tokens.Space.Tight, Tokens.Space.Tight), Child = content,
+            },
         } };
     }
 }

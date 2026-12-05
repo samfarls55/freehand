@@ -84,6 +84,27 @@ internal sealed class CompactTheme : Styles
         {
             new Setter(Visual.OpacityProperty, Tokens.Material.DisabledOpacity),
         } });
+        // List rows warm up under the pointer and reveal their actions; keyboard focus reveals them too.
+        Add(new Style(s => s.OfType<Border>().Class("entry")) { Setters =
+        {
+            new Setter(Border.BackgroundProperty, Avalonia.Media.Brushes.Transparent),
+        } });
+        Add(new Style(s => s.Class("reveal")) { Setters =
+        {
+            new Setter(Visual.OpacityProperty, 0d),
+        } });
+        Add(new Style(s => s.OfType<Border>().Class("entry").Class(":pointerover")) { Setters =
+        {
+            new Setter(Border.BackgroundProperty, Tokens.Brushes.Wash),
+        } });
+        Add(new Style(s => s.OfType<Border>().Class("entry").Class(":pointerover").Descendant().Class("reveal")) { Setters =
+        {
+            new Setter(Visual.OpacityProperty, 1d),
+        } });
+        Add(new Style(s => s.OfType<Border>().Class("entry").Class(":focus-within").Descendant().Class("reveal")) { Setters =
+        {
+            new Setter(Visual.OpacityProperty, 1d),
+        } });
     }
 
     internal static void SetButtonResources(IResourceDictionary resources, IBrush background, IBrush foreground)
@@ -93,6 +114,17 @@ internal sealed class CompactTheme : Styles
             resources["ButtonBackground" + suffix] = suffix is "PointerOver" or "Pressed" or "Disabled" ? Tokens.Brushes.Cap : background;
             resources["ButtonForeground" + suffix] = suffix == "Disabled" ? Tokens.Brushes.Muted : foreground;
             resources["ButtonBorderBrush" + suffix] = Avalonia.Media.Brushes.Transparent;
+        }
+    }
+
+    /// <summary>Outlined capsule states for the Record dock; live recording tints it red.</summary>
+    internal static void SetDockResources(IResourceDictionary resources, bool live)
+    {
+        foreach (var suffix in new[] { "", "PointerOver", "Pressed", "Disabled" })
+        {
+            resources["ButtonBackground" + suffix] = live ? Tokens.Brushes.RecordTint : suffix is "PointerOver" or "Pressed" ? Tokens.Brushes.Cap : Tokens.Brushes.Panel;
+            resources["ButtonForeground" + suffix] = suffix == "Disabled" ? Tokens.Brushes.Muted : Tokens.Brushes.Ink;
+            resources["ButtonBorderBrush" + suffix] = live ? Tokens.Brushes.Record : suffix is "PointerOver" or "Pressed" ? Tokens.Brushes.Muted : Tokens.Brushes.Seam;
         }
     }
 }

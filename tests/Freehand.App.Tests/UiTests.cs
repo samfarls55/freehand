@@ -184,6 +184,34 @@ public sealed class MainWindowTests
         finally { window.Close(); }
     }
 
+    [AvaloniaFact]
+    public void First_run_lists_teach_the_shortcut_and_rows_reveal_actions_on_hover()
+    {
+        using var data = new UiData();
+        var window = data.Window(); window.Show();
+        try
+        {
+            window.ShowSection("History"); window.UpdateLayout();
+            window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Right Ctrl").ShouldBeTrue();
+            UiCapture.Save(window, "compact-history-empty-880.png");
+            window.ShowSection("Dictionary"); window.UpdateLayout();
+            UiCapture.Save(window, "compact-dictionary-empty-880.png");
+            data.Seed(); window.ShowSection("History"); window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            var row = window.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("entry"));
+            var actions = row.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Classes.Contains("reveal"));
+            actions.Opacity.ShouldBe(0);
+            var center = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), window)!.Value;
+            window.MouseMove(center); window.UpdateLayout();
+            UiCapture.Save(window, "compact-history-hover-880.png");
+            row.IsPointerOver.ShouldBeTrue();
+            // The reveal is a short opacity transition driven by the render clock.
+            var deadline = DateTime.UtcNow.AddSeconds(2);
+            while (actions.Opacity < 1 && DateTime.UtcNow < deadline) { Thread.Sleep(16); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
+            actions.Opacity.ShouldBe(1);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaTheory]
     [InlineData(100, false)]
     [InlineData(101, true)]
@@ -281,9 +309,16 @@ internal static class UiCapture
 {
     internal static void Save(Window window, string name)
     {
+        var directory = Environment.GetEnvironmentVariable("FREEHAND_UI_CAPTURE_DIRECTORY");
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        if (!string.IsNullOrEmpty(directory))
+        {
+            // Headless animations run on wall-clock time; let tab and section motion settle before saving.
+            var settled = DateTime.UtcNow + Tokens.Motion.Stroke * 1.5;
+            while (DateTime.UtcNow < settled) { Thread.Sleep(16); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
+        }
         using var frame = window.CaptureRenderedFrame(); frame.ShouldNotBeNull();
-        if (Environment.GetEnvironmentVariable("FREEHAND_UI_CAPTURE_DIRECTORY") is { Length: > 0 } directory)
+        if (!string.IsNullOrEmpty(directory))
         {
             Directory.CreateDirectory(directory); frame.Save(Path.Combine(directory, name));
         }
