@@ -203,6 +203,14 @@ public sealed class MainWindowTests
             var center = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), window)!.Value;
             window.MouseMove(center); window.UpdateLayout();
             UiCapture.Save(window, "compact-history-hover-880.png");
+            var tray = new SettingsWindow(data.Settings); tray.Show();
+            try
+            {
+                var groups = tray.GetVisualDescendants().OfType<StackPanel>().First(p => p.Margin.Left > 0);
+                groups.Margin.Left.ShouldBe(Tokens.Space.Gutter); tray.Content.ShouldBeOfType<SettingsView>().Margin.Left.ShouldBe(0);
+                UiCapture.Save(tray, "tray-settings-640.png");
+            }
+            finally { tray.Close(); }
             row.IsPointerOver.ShouldBeTrue();
             // The reveal is a short opacity transition driven by the render clock.
             var deadline = DateTime.UtcNow.AddSeconds(2);

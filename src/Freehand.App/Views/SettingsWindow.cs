@@ -14,6 +14,6 @@ public sealed class SettingsWindow : Window
         Title = "Freehand Settings"; Width = 640; Height = 700;
         MinWidth = 540; MinHeight = Tokens.Size.MinimumHeight;
         Background = Tokens.Brushes.Chassis; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Content = new SettingsView(settings, composition) { Margin = new Thickness(Tokens.Space.Panel, 0, Tokens.Space.Panel, Tokens.Space.Roomy) };
+        Content = new SettingsView(settings, composition) { Margin = new Thickness(0, 0, 0, Tokens.Space.Roomy) };
     }
 }
