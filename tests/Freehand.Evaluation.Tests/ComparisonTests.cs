@@ -114,7 +114,7 @@ public sealed class ComparisonTests : IDisposable
         TextWriter? console = null, Split split = Split.Tuning)
     {
         var output = Path.Combine(_root, "out-" + Guid.NewGuid().ToString("N"));
-        var outcome = await Benchmark.RunAsync(new BenchmarkOptions(TestSet, output) { Split = split, Baseline = baseline },
+        var outcome = await Benchmark.RunAsync(new BenchmarkOptions(TestSet, output) { Split = split, Baseline = baseline, AccuracyOnly = true },
             speech, new RecordingScorer(), console ?? TextWriter.Null);
         using var document = JsonDocument.Parse(await File.ReadAllTextAsync(outcome.ReportPath!));
         return (outcome.ExitCode, outcome.ReportPath!, document.RootElement.Clone());

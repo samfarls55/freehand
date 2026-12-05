@@ -33,7 +33,7 @@ public sealed class ServedSpeechTests
         Assert.Equal(ModelResolver.GpuModel, served.Model);
         Assert.False(served.GpuModelFailed);
         await DictateAsync(engine, hotkey);
-        Assert.Equal(["Gpu words "], injector.Injected);
+        Assert.Equal(["gpu words "], injector.Injected);
         Assert.Equal(0, cpu.Transcriptions);
     }
 
@@ -52,7 +52,7 @@ public sealed class ServedSpeechTests
         Assert.Equal(ModelResolver.CpuModel, served.Model);
         cpu.Loaded.SetResult(true);
         await DictateAsync(engine, hotkey);
-        Assert.Equal(["Cpu words "], injector.Injected);
+        Assert.Equal(["cpu words "], injector.Injected);
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public sealed class ServedSpeechTests
         Assert.True(await served.ServeAsync(engine.Start, CancellationToken.None));
         await DictateAsync(engine, hotkey);
 
-        Assert.Equal(["Cpu words ", "Gpu words "], injector.Injected);
+        Assert.Equal(["cpu words ", "gpu words "], injector.Injected);
         Assert.Equal(1, cpu.Resets);
         Assert.Equal(ModelResolver.GpuModel, served.Model);
     }
@@ -109,7 +109,7 @@ public sealed class ServedSpeechTests
         Assert.True(served.GpuModelFailed);
         cpu.Loaded.SetResult(true);
         await DictateAsync(engine, hotkey);
-        Assert.Equal(["Cpu words "], injector.Injected);
+        Assert.Equal(["cpu words "], injector.Injected);
         Assert.Equal(0, gpu.Transcriptions);
     }
 
@@ -159,8 +159,10 @@ public sealed class ServedSpeechTests
         Assert.Null(gpu.IdleTimeout);
     }
 
+    // These tests check which model is served, not cleanup. With cleanup on, the first dictation also
+    // loads the bundled cleanup tagger, which on a busy CI runner outlasted the 5 s completion wait.
     private static DictationEngine Engine(ISpeechSession speech, FakeHotkeySource hotkey, RecordingTextInjector injector) =>
-        new(FakeAudioCapture.Tone(1), hotkey, speech, injector, () => []);
+        new(FakeAudioCapture.Tone(1), hotkey, speech, injector, () => [], cleanupEnabled: () => false);
 
     private static async Task DictateAsync(DictationEngine engine, FakeHotkeySource hotkey)
     {

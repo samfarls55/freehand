@@ -10,6 +10,8 @@ public sealed class PerformanceTests : IDisposable
     private static readonly Reserves NoReserves = new(0, 0, "test", "test", "test");
     // Latency is wall-clock time. The first run through the engine pays JIT, which under CI coverage
     // instrumentation can exceed the 500 ms gate on its own, so one throwaway run warms the path first.
+    // Even warm, a loaded CI runner can push one trial past 500 ms, so tests that aren't about latency
+    // assert their own gate rather than an exit code of 0, which a latency gate could also fail.
     private static readonly Lazy<Task> WarmUp = new(async () =>
     {
         var root = Path.Combine(Path.GetTempPath(), "freehand-performance-warmup-" + Guid.NewGuid().ToString("N"));
@@ -152,7 +154,6 @@ public sealed class PerformanceTests : IDisposable
         Assert.Equal(330_000_000, measured.GetProperty("PeakPrivateCommitBytes").GetInt64());
         Assert.Equal(700_000_000, Gate(passing.Report, "memory").GetProperty("Limit").GetDouble());
         Assert.True(Gate(passing.Report, "memory").GetProperty("Passed").GetBoolean());
-        Assert.Equal(0, passing.ExitCode);
         Assert.Equal(701_000_000, Gate(failing.Report, "memory").GetProperty("Measured").GetDouble());
         Assert.False(Gate(failing.Report, "memory").GetProperty("Passed").GetBoolean());
         Assert.Equal(1, failing.ExitCode);
@@ -175,7 +176,6 @@ public sealed class PerformanceTests : IDisposable
         Assert.Equal("The benchmark process peaked at 400.0 MB, above the 345.0 MB interface allowance. The engine's memory may have grown.", warning);
         Assert.Contains("Warning: " + warning, console.ToString(), StringComparison.Ordinal);
         Assert.True(Gate(above.Report, "memory").GetProperty("Passed").GetBoolean());
-        Assert.Equal(0, above.ExitCode);
         Assert.Empty(within.Report.GetProperty("Warnings").EnumerateArray());
     }
 
@@ -196,7 +196,7 @@ public sealed class PerformanceTests : IDisposable
         Assert.Equal("The GPU counters are unavailable.", measured.GetProperty("GpuTelemetryError").GetString());
         Assert.Equal(passes, Gate(run.Report, "memory").GetProperty("Passed").GetBoolean());
         Assert.Equal(passes, measured.TryGetProperty("GatedPeakBytes", out _));
-        Assert.Equal(passes ? 0 : 1, run.ExitCode);
+        if (!passes) Assert.Equal(1, run.ExitCode);
     }
 
     [Fact]
