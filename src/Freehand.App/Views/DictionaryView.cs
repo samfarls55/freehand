@@ -31,12 +31,12 @@ public sealed class DictionaryView : UserControl
         reveal.Click += (_, _) => OpenInEditor(_file.FilePath);
         more.ContextMenu = new ContextMenu { Items = { reveal } };
         more.Click += (_, _) => more.ContextMenu.Open(more);
-        _error.Foreground = Tokens.Brushes.Attention;
+        _error.Foreground = Tokens.Brushes.Attention; _error.Margin = new Thickness(Tokens.Space.Gutter, 0, Tokens.Space.Gutter, Tokens.Space.Base);
         Content = new DockPanel { Children =
         {
             Panels.Docked(Panels.SearchRow(_search, add, more), Dock.Top),
             Panels.Docked(_error, Dock.Bottom),
-            new ScrollViewer { Content = _list, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled },
+            Panels.Column(_list),
         } };
         Refresh();
     }
@@ -59,7 +59,7 @@ public sealed class DictionaryView : UserControl
         var entries = _file.Search(_search.Text ?? string.Empty);
         _list.Children.Clear();
         _error.Text = _file.LastError; _error.IsVisible = !string.IsNullOrEmpty(_error.Text);
-        if (entries.Count == 0) _list.Children.Add(Panels.EmptyState(_file.Entries.Count == 0 ? "No dictionary entries yet" : "No matching entries"));
+        if (entries.Count == 0) _list.Children.Add(Panels.EmptyState(_file.Entries.Count == 0 ? "No words yet" : "No matching entries"));
         foreach (var entry in entries) _list.Children.Add(BuildRow(entry));
     }
     private Border BuildRow(DictionaryEntry entry)
@@ -83,19 +83,22 @@ public sealed class DictionaryView : UserControl
         delete.Click += (_, _) => { _file.Remove(entry.Id); _search.Focus(); };
         more.ContextMenu = new ContextMenu { Items = { delete } };
         more.Click += (_, _) => more.ContextMenu.Open(more);
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = Tokens.Space.Roomy };
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = Tokens.Space.Base };
         var text = new TextBlock
         {
-            FontFamily = Tokens.Fonts.Grotesque, FontSize = Tokens.Fonts.Transcript, Foreground = Tokens.Brushes.Ink,
+            FontFamily = Tokens.Fonts.Serif, FontSize = Tokens.Fonts.Transcript, Foreground = Tokens.Brushes.Ink,
             VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Opacity = entry.IsEnabled ? 1 : 0.5,
         };
         if (entry.Kind == EntryKind.Correction)
-            text.Inlines!.AddRange([new Run(entry.Hear) { Foreground = Tokens.Brushes.Muted }, new Run("  →  ") { Foreground = Tokens.Brushes.Muted }]);
+            text.Inlines!.AddRange([
+                new Run(entry.Hear) { Foreground = Tokens.Brushes.Muted, FontStyle = FontStyle.Italic },
+                new Run("   →   ") { Foreground = Tokens.Brushes.Muted, FontFamily = Tokens.Fonts.Grotesque, FontSize = Tokens.Fonts.Body }]);
         text.Inlines!.Add(new Run(entry.Write));
         row.Children.Add(text);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Space.Tight, VerticalAlignment = VerticalAlignment.Center, Children = { enabled, edit, more } };
+        var actions = Panels.Reveal(edit, more); actions.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(actions, 1); row.Children.Add(actions);
-        return Panels.Row(row);
+        Grid.SetColumn(enabled, 2); row.Children.Add(enabled);
+        return Panels.Entry(row);
     }
     private void ShowEditor(DictionaryEntry? entry)
     {
@@ -142,6 +145,7 @@ public sealed class DictionaryEditorWindow : Window
         Background = Tokens.Brushes.Chassis; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         _hear = new TextBox { Text = entry?.Hear ?? "", Watermark = "cloud code" };
         _write = new TextBox { Text = entry?.Write ?? "", Watermark = "Claude Code" };
+        foreach (var field in new[] { _hear, _write }) { field.FontFamily = Tokens.Fonts.Serif; field.FontSize = Tokens.Fonts.Day; }
         Avalonia.Automation.AutomationProperties.SetName(_hear, "When you hear");
         Avalonia.Automation.AutomationProperties.SetName(_write, "Write");
         _hearField = Panels.Labelled("When you hear", _hear);

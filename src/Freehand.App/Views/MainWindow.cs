@@ -1,8 +1,12 @@
 using System.Globalization;
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Transformation;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Freehand.App.Controls;
 using Freehand.App.Design;
@@ -23,10 +27,12 @@ public sealed class MainWindow : Window
     private readonly Dictionary<string, Control> _views = new(StringComparer.Ordinal);
     private readonly Button _record = Panels.Button("Record");
     private readonly Lamp _recordLamp = new();
-    private readonly DictationActivity _activity = new() { IsVisible = false };
+    private readonly DictationActivity _activity = new(Tokens.Material.DockBarCount) { IsVisible = false };
     private readonly TextBlock _recordLabel = Panels.Text("Record", Tokens.Fonts.Control);
     private readonly TextBlock _counter = Panels.Text("00:00", Tokens.Fonts.Label, muted: true);
-    private readonly TextBlock _shortcut = Panels.Text("Right Ctrl", Tokens.Fonts.Label, muted: true);
+    // Long combinations clip at the column edge; the tooltip carries the full shortcut.
+    private readonly ContentControl _shortcut = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
+    private readonly Lamp _statusLamp = new() { IsLit = true, LampColor = Tokens.Colors.MeterAmber, VerticalAlignment = VerticalAlignment.Top };
     private readonly TextBlock _status = Panels.Text("", Tokens.Fonts.Control);
     private readonly TextBox _latest = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = Tokens.Size.TranscriptHeight, AcceptsReturn = true };
     private readonly Button _retry = Panels.Button("Retry", primary: true);
@@ -36,6 +42,7 @@ public sealed class MainWindow : Window
     private readonly Border _feedback;
     private readonly DispatcherTimer _timer;
     private DateTimeOffset? _startedAt;
+    private string? _shortcutText;
     private DictationResult? _lastResult;
 
     /// <summary>Only explicit application shutdown destroys this window.</summary>
@@ -53,13 +60,17 @@ public sealed class MainWindow : Window
         MinWidth = Tokens.Size.MinimumWidth; MinHeight = Tokens.Size.MinimumHeight;
         Background = Tokens.Brushes.Chassis;
         _counter.FontFamily = Tokens.Fonts.Mono;
-        _shortcut.TextTrimming = TextTrimming.CharacterEllipsis;
         _record.Content = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = Tokens.Space.Base,
             Children = { _recordLamp, _recordLabel, _activity, _counter },
         };
-        _record.CornerRadius = new CornerRadius(Tokens.Radius.Status);
+        _record.CornerRadius = new CornerRadius(Tokens.Size.DockHeight / 2);
+        _record.MinHeight = Tokens.Size.DockHeight; _record.MinWidth = 148;
+        _record.HorizontalContentAlignment = HorizontalAlignment.Center;
+        _record.Padding = new Thickness(Tokens.Space.Wide - Tokens.Space.Tight, 0, Tokens.Space.Wide, 0);
+        _record.BorderThickness = new Thickness(Tokens.Border.Hairline);
+        CompactTheme.SetDockResources(_record.Resources, live: false);
         _record.Click += (_, _) => ToggleRecording();
         _retry.Click += async (_, _) =>
         {
@@ -77,15 +88,23 @@ public sealed class MainWindow : Window
             if (Clipboard is not null && _lastResult?.OriginalText is { } original)
                 await Clipboard.SetTextAsync(original).ConfigureAwait(true);
         };
+        _latest.FontFamily = Tokens.Fonts.Serif; _latest.FontSize = Tokens.Fonts.Transcript;
+        _latest.BorderThickness = default; _latest.Padding = new Thickness(0, Tokens.Space.Tight);
+        foreach (var state in new[] { "", "PointerOver", "Focused" })
+            _latest.Resources["TextControlBackground" + state] = Brushes.Transparent;
+        var feedbackBody = new StackPanel { Spacing = Tokens.Space.Snug, Children =
+        {
+            _status, _latest, new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Space.Snug, Margin = new Thickness(0, Tokens.Space.Tight, 0, 0), Children = { _retry, _discard, _copy, _copyOriginal } },
+        } };
+        _statusLamp.Margin = new Thickness(0, (Tokens.Fonts.Control * 1.33 - Tokens.Material.LampSize * 2) / 2, 0, 0);
+        var feedbackRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = Tokens.Space.Base, Children = { _statusLamp, feedbackBody } };
+        Grid.SetColumn(feedbackBody, 1);
         _feedback = new Border
         {
             IsVisible = false, Background = Tokens.Brushes.Panel,
-            CornerRadius = new CornerRadius(Tokens.Radius.Panel), Padding = new Thickness(Tokens.Space.Roomy),
-            Margin = new Thickness(Tokens.Space.Gutter, 0, Tokens.Space.Gutter, 0),
-            Child = new StackPanel { Spacing = Tokens.Space.Snug, Children =
-            {
-                _status, _latest, new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Space.Snug, Children = { _retry, _discard, _copy, _copyOriginal } },
-            } },
+            CornerRadius = new CornerRadius(Tokens.Radius.Panel), Padding = new Thickness(Tokens.Space.Roomy, Tokens.Space.Roomy, Tokens.Space.Wide, Tokens.Space.Base),
+            Margin = new Thickness(Tokens.Space.Gutter, Tokens.Space.Snug, Tokens.Space.Gutter, 0),
+            Child = feedbackRow,
         };
         Content = BuildLayout();
         ShowSection("History");
@@ -114,6 +133,14 @@ public sealed class MainWindow : Window
                 Data = Geometry.Parse("M 0 6.5 C 8 1.5 15 1.5 22 4 C 30 6.5 37 6 42.5 2 A 3.4 3.4 0 0 1 46.5 7.2 C 39 10.6 30 10 22 7.2 C 15 4.6 8 4.4 0 6.5 Z"),
                 Fill = Tokens.Brushes.Accent, Stretch = Stretch.Uniform,
                 Width = Tokens.Material.SwashWidth, HorizontalAlignment = HorizontalAlignment.Center,
+                // Selecting a tab draws the crossbar left to right, like the pen stroke it came from.
+                RenderTransformOrigin = new RelativePoint(0, 0.5, RelativeUnit.Relative),
+                RenderTransform = TransformOperations.Parse("scaleX(0)"), Opacity = 0,
+                Transitions =
+                [
+                    new TransformOperationsTransition { Property = RenderTransformProperty, Duration = Tokens.Motion.Stroke, Easing = new CubicEaseOut() },
+                    new DoubleTransition { Property = OpacityProperty, Duration = Tokens.Motion.Quick },
+                ],
             };
             _tabLines.Add(section, swash);
             nav.Children.Add(new StackPanel { Margin = new Thickness(0, Tokens.Space.Base, 0, Tokens.Space.Snug), Children = { tab, swash } });
@@ -132,18 +159,12 @@ public sealed class MainWindow : Window
             Margin = new Thickness(Tokens.Space.Gutter - Tokens.Space.Tight, 0), Children = { brand, nav },
         };
         Grid.SetColumn(nav, 1);
-        var keycap = new Border
-        {
-            BorderBrush = Tokens.Brushes.Seam, BorderThickness = new Thickness(Tokens.Border.Hairline),
-            CornerRadius = new CornerRadius(Tokens.Radius.Field), Padding = new Thickness(Tokens.Space.Snug, Tokens.Space.Tight),
-            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Child = _shortcut,
-        };
         var footer = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto,*"),
-            Margin = new Thickness(Tokens.Space.Gutter, Tokens.Space.Roomy), Children = { _record, keycap },
+            ColumnDefinitions = new ColumnDefinitions("*,Auto,*"), ColumnSpacing = Tokens.Space.Roomy,
+            Margin = new Thickness(Tokens.Space.Gutter, Tokens.Space.Roomy, Tokens.Space.Gutter, Tokens.Space.Wide - Tokens.Space.Tight), Children = { _record, _shortcut },
         };
-        Grid.SetColumn(_record, 1); Grid.SetColumn(keycap, 2);
+        Grid.SetColumn(_record, 1); Grid.SetColumn(_shortcut, 2);
         var root = new DockPanel();
         root.Children.Add(Panels.Docked(new Border
         {
@@ -151,7 +172,6 @@ public sealed class MainWindow : Window
         }, Dock.Top));
         root.Children.Add(Panels.Docked(footer, Dock.Bottom));
         root.Children.Add(Panels.Docked(_feedback, Dock.Bottom));
-        _sectionHost.Margin = new Thickness(Tokens.Space.Gutter, 0);
         _sectionHost.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         _sectionHost.VerticalContentAlignment = VerticalAlignment.Stretch;
         root.Children.Add(_sectionHost);
@@ -166,20 +186,38 @@ public sealed class MainWindow : Window
             CompactTheme.SetButtonResources(tab.Resources, Brushes.Transparent, selected ? Tokens.Brushes.Ink : Tokens.Brushes.Muted);
             tab.FontWeight = selected ? FontWeight.SemiBold : FontWeight.Normal;
             _tabLines[name].Opacity = selected ? 1 : 0;
+            _tabLines[name].RenderTransform = TransformOperations.Parse(selected ? "scaleX(1)" : "scaleX(0)");
             Avalonia.Automation.AutomationProperties.SetName(tab, name + (selected ? ", selected" : ""));
         }
         if (!_views.TryGetValue(section, out var view))
         {
             view = section switch
             {
-                "History" when _transcripts is not null => new TranscriptionsView(_transcripts),
+                "History" when _transcripts is not null => new TranscriptionsView(_transcripts, () => HotkeyLabel.Format(_settings?.Data.DictationKeys ?? [0xA3])),
                 "Dictionary" when _dictionary is not null => new DictionaryView(_dictionary),
                 "Settings" when _settings is not null => new SettingsView(_settings, _composition),
                 _ => Panels.EmptyState(section == "History" ? "No transcripts yet" : "No entries yet"),
             };
             _views.Add(section, view);
         }
+        if (ReferenceEquals(_sectionHost.Content, view)) return;
         _sectionHost.Content = view;
+        Reveal(view);
+    }
+
+    private static void Reveal(Control view)
+    {
+        var settle = new Animation
+        {
+            Duration = Tokens.Motion.Settle, Easing = new CubicEaseOut(), FillMode = FillMode.None,
+            Children =
+            {
+                new KeyFrame { Cue = new Cue(0), Setters = { new Setter(OpacityProperty, 0d), new Setter(TranslateTransform.YProperty, 6d) } },
+                new KeyFrame { Cue = new Cue(1), Setters = { new Setter(OpacityProperty, 1d), new Setter(TranslateTransform.YProperty, 0d) } },
+            },
+        };
+        view.RenderTransform ??= new TranslateTransform();
+        _ = settle.RunAsync(view);
     }
 
     /// <summary>Updates feedback using the existing dictation state machine.</summary>
@@ -195,6 +233,7 @@ public sealed class MainWindow : Window
             _feedback.IsVisible = true;
             _status.Text = _composition.PreparationError ?? (_composition.IsPreparingSpeech ? "Preparing speech model" : "Speech is unavailable. Choose Retry.");
             _status.Foreground = _composition.PreparationError is null ? Tokens.Brushes.Muted : Tokens.Brushes.Attention;
+            _statusLamp.IsVisible = _composition.PreparationError is not null;
             _discard.IsVisible = false;
             _retry.IsVisible = !_composition.IsPreparingSpeech;
         }
@@ -211,6 +250,7 @@ public sealed class MainWindow : Window
         _feedback.BorderBrush = Tokens.Brushes.Attention;
         _feedback.BorderThickness = new Thickness(attention ? Tokens.Border.Hairline : 0);
         _status.Foreground = attention ? Tokens.Brushes.Attention : Tokens.Brushes.Ink;
+        _statusLamp.IsVisible = attention;
         _status.Text = feedback?.Message ?? state.ToString();
         _latest.Text = lastResult?.Text ?? "";
         _latest.IsVisible = showTranscript; _copy.IsVisible = showTranscript;
@@ -243,11 +283,22 @@ public sealed class MainWindow : Window
             DictationState.Delivering => "Inserting", DictationState.Stopping => "Finishing", _ => "Record",
         };
         _recordLabel.Foreground = IsRecording ? Tokens.Brushes.Record : Tokens.Brushes.Ink;
+        if (_record.Classes.Contains("live") != IsRecording)
+        {
+            _record.Classes.Set("live", IsRecording);
+            CompactTheme.SetDockResources(_record.Resources, IsRecording);
+        }
         _activity.IsVisible = IsRecording || processing; _activity.Update(state, level);
         _counter.IsVisible = IsRecording;
         _record.IsEnabled = !processing && state != DictationState.AwaitingRetry;
-        _shortcut.Text = HotkeyLabel.Format(_settings?.Data.DictationKeys ?? [0xA3]);
-        ToolTip.SetTip(_shortcut, _shortcut.Text);
+        var shortcut = HotkeyLabel.Format(_settings?.Data.DictationKeys ?? [0xA3]);
+        if (shortcut != _shortcutText)
+        {
+            _shortcutText = shortcut;
+            _shortcut.Content = new KeyLegend(shortcut);
+            ToolTip.SetTip(_shortcut, shortcut);
+            Avalonia.Automation.AutomationProperties.SetName(_shortcut, "Push-to-talk key: " + shortcut);
+        }
     }
 
     /// <summary>Routes the button through the same engine used by the global hotkey.</summary>

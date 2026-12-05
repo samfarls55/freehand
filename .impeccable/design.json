@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-19T00:00:00Z",
+  "generatedAt": "2026-12-05T00:00:00Z",
   "title": "Design system: Freehand",
   "extensions": {
     "colorMeta": {
@@ -148,11 +148,15 @@
     "typographyMeta": {
       "empty": {
         "displayName": "Empty state",
-        "purpose": "Muted empty-list line; the largest text in the app."
+        "purpose": "Spectral italic empty-list line; the largest text in the app."
       },
       "transcript": {
         "displayName": "Transcript",
-        "purpose": "Selectable dictation text and dictionary entries, with explicit line spacing."
+        "purpose": "Spectral reading text for dictation, dictionary entries, and editor fields, with explicit line spacing."
+      },
+      "day": {
+        "displayName": "Day heading",
+        "purpose": "Spectral italic history day headings and settings group headings."
       },
       "body": {
         "displayName": "Windows UI body",
@@ -162,10 +166,6 @@
         "displayName": "Control",
         "purpose": "Buttons and text navigation."
       },
-      "group": {
-        "displayName": "Group heading",
-        "purpose": "Muted semibold settings group headings."
-      },
       "label": {
         "displayName": "Metadata",
         "purpose": "Timestamps, field labels, and the keycap."
@@ -173,6 +173,10 @@
       "timer": {
         "displayName": "Recording timer",
         "purpose": "Elapsed recording time in the Record pill."
+      },
+      "time": {
+        "displayName": "History time",
+        "purpose": "Monospace time column beside each transcript."
       }
     },
     "shadows": [],
@@ -186,6 +190,21 @@
         "name": "idle-attention-duration",
         "value": "3s",
         "purpose": "Hide an idle capture, empty-speech, or delivery attention notice. Retained audio remains recoverable in Freehand."
+      },
+      {
+        "name": "tab-swash-draw",
+        "value": "320ms cubic ease-out",
+        "purpose": "Draw the selected tab's swash left to right; the previous swash fades in 140ms."
+      },
+      {
+        "name": "section-settle",
+        "value": "220ms cubic ease-out",
+        "purpose": "A newly shown section rises 6 DIPs from transparent."
+      },
+      {
+        "name": "row-reveal",
+        "value": "140ms",
+        "purpose": "Row hover wash and the fade-in of hidden row actions."
       }
     ],
     "breakpoints": []
@@ -235,17 +254,17 @@
       "name": "Transcript row",
       "kind": "custom",
       "refersTo": "transcript-row",
-      "description": "Flat history row with a muted timestamp, selectable text, a quiet Copy, and overflow.",
-      "html": "<article class=\"ds-transcript\"><div><time>Today  8:09 PM</time><p>Can you move our check-in to Thursday?</p></div><button>Copy</button></article>",
-      "css": ".ds-transcript{display:grid;grid-template-columns:1fr auto;gap:16px;padding:16px 0;border-bottom:1px solid #2F2B26;background:#12110F;color:#EEE8DC;font-family:\"Segoe UI Variable\",\"Segoe UI\",sans-serif;}.ds-transcript time{font-size:13px;color:#A39B8E}.ds-transcript p{font-size:16px;line-height:27px;margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}.ds-transcript button{font:14px \"Segoe UI Variable\",\"Segoe UI\",sans-serif;min-height:38px;padding:8px 12px;border:0;border-radius:19px;align-self:center;background:transparent;color:#A39B8E}.ds-transcript button:hover,.ds-transcript button:active{background:#27241F}.ds-transcript button:focus-visible{outline:1px solid #E3DCCB}"
+      "description": "Day-grouped history row: a monospace time column, Spectral transcript text, and Copy and overflow revealed on hover or focus over a 12-DIP wash.",
+      "html": "<section class=\"ds-day\"><h4>Today</h4><article class=\"ds-transcript\"><time>8:09 PM</time><p>Can you move our check-in to Thursday?</p><button>Copy</button></article></section>",
+      "css": ".ds-day{background:#12110F;color:#EEE8DC}.ds-day h4{display:flex;align-items:center;gap:12px;margin:24px 12px 4px;font:italic 17px Spectral,serif;color:#A39B8E;font-weight:400}.ds-day h4::after{content:\"\";flex:1;height:1px;background:#2F2B26}.ds-transcript{display:grid;grid-template-columns:76px 1fr auto;gap:16px;padding:14px 12px;border-radius:12px;transition:background .14s}.ds-transcript:hover{background:#191714}.ds-transcript time{font:12px \"Cascadia Mono\",Consolas,monospace;color:#A39B8E;padding-top:9px}.ds-transcript p{font:18px/30px Spectral,serif;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.ds-transcript button{font:14px \"Segoe UI Variable\",\"Segoe UI\",sans-serif;min-height:38px;padding:8px 12px;border:0;border-radius:19px;align-self:start;background:transparent;color:#A39B8E;opacity:0;transition:opacity .14s}.ds-transcript:hover button,.ds-transcript:focus-within button{opacity:1}.ds-transcript button:hover{background:#27241F}.ds-transcript button:focus-visible{outline:1px solid #E3DCCB}"
     },
     {
       "name": "Settings group",
       "kind": "card",
       "refersTo": "settings-group",
-      "description": "Muted semibold group heading above a 14-DIP panel card; cream toggle when on.",
-      "html": "<section class=\"ds-group\"><h3>Dictation</h3><div><span>Keep transcript history</span><span class=\"ds-toggle\" role=\"switch\" aria-checked=\"true\"></span></div></section>",
-      "css": ".ds-group{font-family:\"Segoe UI Variable\",\"Segoe UI\",sans-serif;background:#12110F}.ds-group h3{margin:0 0 8px 16px;font-size:14px;font-weight:600;color:#A39B8E}.ds-group div{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:20px 16px;background:#1C1A17;border-radius:14px;color:#EEE8DC;font-size:15px}.ds-toggle{position:relative;width:40px;height:20px;border-radius:10px;background:#E3DCCB}.ds-toggle::after{content:\"\";position:absolute;right:5px;top:5px;width:10px;height:10px;border-radius:50%;background:#12110F}"
+      "description": "Muted Spectral italic heading above a 14-DIP panel card; rows divided by one-DIP seams; cream toggle when on.",
+      "html": "<section class=\"ds-group\"><h3>Dictation</h3><div><p><span>Insert text into the focused app</span><span class=\"ds-toggle\" role=\"switch\" aria-checked=\"true\"></span></p><p><span>Keep transcript history</span><span class=\"ds-toggle\" role=\"switch\" aria-checked=\"true\"></span></p></div></section>",
+      "css": ".ds-group{font-family:\"Segoe UI Variable\",\"Segoe UI\",sans-serif;background:#12110F}.ds-group h3{margin:0 0 8px 4px;font:italic 17px Spectral,serif;font-weight:400;color:#A39B8E}.ds-group div{padding:4px 20px;background:#1C1A17;border-radius:14px;color:#EEE8DC;font-size:15px}.ds-group p{display:flex;align-items:center;justify-content:space-between;gap:24px;margin:0;padding:14px 0}.ds-group p+p{border-top:1px solid #2F2B26}.ds-toggle{position:relative;width:40px;height:20px;border-radius:10px;background:#E3DCCB}.ds-toggle::after{content:\"\";position:absolute;right:5px;top:5px;width:10px;height:10px;border-radius:50%;background:#12110F}"
     },
     {
       "name": "GPU model row",
@@ -259,15 +278,15 @@
       "name": "Record footer",
       "kind": "custom",
       "refersTo": "record-pill",
-      "description": "Centered Record pill with its lamp, and the push-to-talk keycap at the right.",
-      "html": "<footer class=\"ds-footer\"><button class=\"ds-record\"><span class=\"ds-lamp\"></span>Record</button><kbd>Right Ctrl</kbd></footer>",
-      "css": ".ds-footer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:16px 0;background:#12110F;font-family:\"Segoe UI Variable\",\"Segoe UI\",sans-serif;}.ds-record{grid-column:2;display:flex;align-items:center;gap:12px;font:14px \"Segoe UI Variable\",\"Segoe UI\",sans-serif;min-height:38px;padding:8px 16px;border:0;border-radius:22px;background:#1C1A17;color:#EEE8DC}.ds-record:hover,.ds-record:active{background:#27241F}.ds-record:focus-visible{outline:1px solid #E3DCCB;outline-offset:2px}.ds-lamp{width:7px;height:7px;border-radius:50%;background:#A39B8E}.ds-footer kbd{justify-self:end;font:13px \"Segoe UI Variable\",\"Segoe UI\",sans-serif;padding:4px 8px;border:1px solid #2F2B26;border-radius:10px;color:#A39B8E}"
+      "description": "Centered 48-DIP outlined Record capsule with its lamp, live level trace, and timer; red outline and tint while recording. Push-to-talk keycaps at the right.",
+      "html": "<footer class=\"ds-footer\"><button class=\"ds-record\"><span class=\"ds-lamp\"></span>Record</button><span class=\"ds-keys\"><kbd>Right Ctrl</kbd></span></footer>",
+      "css": ".ds-footer{display:grid;grid-template-columns:1fr auto 1fr;gap:16px;align-items:center;padding:16px 0 20px;background:#12110F;font-family:\"Segoe UI Variable\",\"Segoe UI\",sans-serif}.ds-record{grid-column:2;display:flex;align-items:center;justify-content:center;gap:12px;min-width:148px;font:14px \"Segoe UI Variable\",\"Segoe UI\",sans-serif;min-height:48px;padding:0 24px 0 20px;border:1px solid #2F2B26;border-radius:24px;background:#1C1A17;color:#EEE8DC}.ds-record:hover{background:#27241F;border-color:#A39B8E}.ds-record[aria-pressed=true]{background:rgba(240,100,90,.12);border-color:#F0645A;color:#F0645A}.ds-record:focus-visible{outline:1px solid #E3DCCB;outline-offset:2px}.ds-lamp{width:7px;height:7px;border-radius:50%;background:#A39B8E}.ds-keys{justify-self:end;display:flex;gap:4px}.ds-keys kbd{font:13px \"Segoe UI Variable\",\"Segoe UI\",sans-serif;padding:2px 8px;border:1px solid #2F2B26;border-bottom-width:2px;border-radius:8px;background:#1C1A17;color:#A39B8E}"
     },
     {
       "name": "Attention feedback",
       "kind": "custom",
       "refersTo": "feedback",
-      "description": "Amber-bordered recovery panel with the existing Retry and Discard actions.",
+      "description": "Amber-bordered recovery panel led by an amber lamp, with the existing Retry, Discard, and Copy actions; transcripts in Spectral.",
       "html": "<section class=\"ds-feedback\"><p>Recording kept. Retry or discard it.</p><button class=\"ds-primary\">Retry</button> <button class=\"ds-quiet\">Discard</button></section>",
       "css": ".ds-feedback{padding:16px;background:#1C1A17;color:#E4B66C;border:1px solid #E4B66C;border-radius:14px;font-family:\"Segoe UI Variable\",\"Segoe UI\",sans-serif;font-size:15px}.ds-feedback p{margin:0 0 8px}.ds-primary{font:14px \"Segoe UI Variable\",\"Segoe UI\",sans-serif;min-height:38px;padding:8px 12px;border:0;border-radius:19px;background:#E3DCCB;color:#12110F}.ds-quiet{font:14px \"Segoe UI Variable\",\"Segoe UI\",sans-serif;min-height:38px;padding:8px 12px;border:0;border-radius:19px;background:transparent;color:#A39B8E}.ds-quiet:hover,.ds-quiet:active{background:#27241F}.ds-primary:focus-visible,.ds-secondary:focus-visible,.ds-quiet:focus-visible{outline:1px solid #E3DCCB;outline-offset:2px}.ds-primary:disabled,.ds-secondary:disabled,.ds-quiet:disabled{background:#27241F;color:#A39B8E;opacity:.45}"
     },
@@ -282,11 +301,12 @@
   ],
   "narrative": {
     "northStar": "From the same hand as the mark",
-    "overview": "Freehand's native Avalonia interface looks like it came from the same hand as its logo: a soft cream cursive f on warm black. The window is the logo's black, raised surfaces are a half-step warmer, and one cream accent carries every selection, primary action, toggle, and focus. Controls are soft pills. The f mark sits at the left of the header, and a filled swash cut from the f's crossbar sits under the selected tab. Windows keeps its title bar and window controls, and the application requests the dark Fluent theme.\n\nThe layout carries the meaning, so the copy stays short. There are no page titles, counts, entry-type labels, or helper lines. Search opens each tab, with that tab's actions beside it, and transcript text takes the remaining space. Red still means recording and amber still means attention.\n\nHistory. Sam selected the Compact structure on October 22, 2026. The approved [decision image](.impeccable/mocks/decision/compact.png) and [browser prototype](src/Freehand.App/Prototypes/Compact/index.html) record that approval; the prototype remains a throwaway interaction study. On November 19, 2026, Sam approved a retheme of that structure toward the logo (\"Retheme + cut copy\", \"Cream from the logo\"), which replaced the graphite and sage palette, the waveform and wordmark, and the page headings. Code classes keep the Compact name (`CompactTheme`, `compact-*` captures). The cassette and field-recorder appearance remains the confirmed anti-reference.\n\nThis file describes the implemented native system. Apply these values through [DesignTokens.cs](src/Freehand.App/Design/DesignTokens.cs) and [CompactTheme.cs](src/Freehand.App/Design/CompactTheme.cs). Code owns rendering; keep this specification and [.impeccable/design.json](.impeccable/design.json) in sync with it. Earlier native evidence and adaptations are recorded in [compact-native.md](docs/design/compact-native.md); retheme captures are in `.impeccable/review/logo/`.",
+    "overview": "Freehand's native Avalonia interface looks like it came from the same hand as its logo: a soft cream cursive f on warm black. The window is the logo's black, raised surfaces are a half-step warmer, and one cream accent carries every selection, primary action, toggle, and focus. Controls are soft pills. The f mark sits at the left of the header, and a filled swash cut from the f's crossbar draws itself under the selected tab. Windows keeps its title bar and window controls, and the application requests the dark Fluent theme.\n\nWords the user said or wrote are set in Spectral, a reading serif; everything the application says is set in the Windows UI face. History reads like a journal: days are italic headings, times sit in a monospace gutter, and row actions appear only when a row is hovered or focused.\n\nThe layout carries the meaning, so the copy stays short. There are no page titles, counts, entry-type labels, or helper lines. Search opens each tab, with that tab's actions beside it, and transcript text takes the remaining space. Red still means recording and amber still means attention.\n\nHistory. Sam selected the Compact structure on October 22, 2026. The approved [decision image](.impeccable/mocks/decision/compact.png) and [browser prototype](src/Freehand.App/Prototypes/Compact/index.html) record that approval; the prototype remains a throwaway interaction study. On November 19, 2026, Sam approved a retheme of that structure toward the logo (\"Retheme + cut copy\", \"Cream from the logo\"), which replaced the graphite and sage palette, the waveform and wordmark, and the page headings. On December 5, 2026, Sam asked for a much stronger interface; that pass kept the palette and structure and added the Spectral reading face, day-grouped history, hover-revealed actions, the outlined Record dock, keycaps, and motion. Code classes keep the Compact name (`CompactTheme`, `compact-*` captures). The cassette and field-recorder appearance remains the confirmed anti-reference.\n\nThis file describes the implemented native system. Apply these values through [DesignTokens.cs](src/Freehand.App/Design/DesignTokens.cs) and [CompactTheme.cs](src/Freehand.App/Design/CompactTheme.cs). Code owns rendering; keep this specification and [.impeccable/design.json](.impeccable/design.json) in sync with it. Earlier native evidence and adaptations are recorded in [compact-native.md](docs/design/compact-native.md); retheme captures are in `.impeccable/review/logo/`, and the December 5 captures are in `.impeccable/review/reading/`.",
     "keyCharacteristics": [
       "Warm black ground with warm cream ink; no cool grays.",
       "One cream accent, used for selection, primary actions, toggles, focus, and the swash.",
-      "Pill buttons, 10-DIP fields, 14-DIP groups.",
+      "Spectral for the user's words, Segoe UI Variable for the interface.",
+      "Pill buttons, 10-DIP fields, 12-DIP rows, 14-DIP groups.",
       "The f mark is the only brand element; there is no wordmark.",
       "No page titles or filler copy; search is the first row."
     ],

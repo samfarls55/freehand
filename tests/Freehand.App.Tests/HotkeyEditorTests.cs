@@ -30,8 +30,8 @@ public sealed class HotkeyEditorTests
             RecordButton(view).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var reopened = new AppSettings(data.SettingsPath);
             reopened.Data.DictationKeys.ShouldBe([0x41, 0xA1, 0xA2]);
-            view.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Left Ctrl + Right Shift + A").ShouldBeTrue();
-            other.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Left Ctrl + Right Shift + A").ShouldBeTrue();
+            view.GetVisualDescendants().OfType<KeyLegend>().Any(k => k.Shortcut == "Left Ctrl + Right Shift + A").ShouldBeTrue();
+            other.GetVisualDescendants().OfType<KeyLegend>().Any(k => k.Shortcut == "Left Ctrl + Right Shift + A").ShouldBeTrue();
             window.UpdateLayout(); UiCapture.Save(window, "custom-hotkey-settings-540.png");
         }
         finally { other.Close(); window.Close(); }
@@ -69,10 +69,10 @@ public sealed class HotkeyEditorTests
         {
             window.UpdateLayout();
             var button = RecordButton(view);
-            var label = button.GetVisualDescendants().OfType<TextBlock>().Single();
-            label.Text.ShouldBe("Left Ctrl + Right Shift + Left Alt + Left Win + A + B");
+            var label = button.GetVisualDescendants().OfType<KeyLegend>().Single();
+            label.Shortcut.ShouldBe("Left Ctrl + Right Shift + Left Alt + Left Win + A + B");
             label.Bounds.Height.ShouldBeGreaterThan(20);
-            button.Bounds.Width.ShouldBeLessThan(220);
+            button.Bounds.Width.ShouldBeLessThan(280);
             UiCapture.Save(window, "custom-hotkey-long-540.png");
         }
         finally { window.Close(); }
@@ -96,9 +96,9 @@ public sealed class HotkeyEditorTests
             window.UpdateLayout(); UiCapture.Save(window, "custom-hotkey-recording-540.png");
             view.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Cancel"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await WaitUntilAsync(() => RecordButton(view).IsEnabled);
+            await WaitUntilAsync(() => !Capturing(view));
             new AppSettings(data.SettingsPath).Data.DictationKeys.ShouldBe([0xA3]);
-            view.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Right Ctrl").ShouldBeTrue();
+            view.GetVisualDescendants().OfType<KeyLegend>().Any(k => k.Shortcut == "Right Ctrl").ShouldBeTrue();
         }
         finally { window.Close(); }
     }
@@ -125,11 +125,11 @@ public sealed class HotkeyEditorTests
         {
             RecordButton(view).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.WindowState = WindowState.Minimized;
-            await WaitUntilAsync(() => recorder.Token.IsCancellationRequested && RecordButton(view).IsEnabled);
+            await WaitUntilAsync(() => recorder.Token.IsCancellationRequested && !Capturing(view));
             recorder.Progress!.Report([0x41]); Dispatcher.UIThread.RunJobs();
             new AppSettings(data.SettingsPath).Data.DictationKeys.ShouldBe([0xA3]);
             window.WindowState = WindowState.Normal;
-            view.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Right Ctrl").ShouldBeTrue();
+            view.GetVisualDescendants().OfType<KeyLegend>().Any(k => k.Shortcut == "Right Ctrl").ShouldBeTrue();
         }
         finally { window.Close(); }
     }
@@ -174,11 +174,11 @@ public sealed class HotkeyEditorTests
         {
             RecordButton(view).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             recorder.Progress!.Report([0x41, 0xA2]);
-            await WaitUntilAsync(() => view.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Left Ctrl + A"));
+            await WaitUntilAsync(() => view.GetVisualDescendants().OfType<KeyLegend>().Any(k => k.Shortcut == "Left Ctrl + A"));
             RecordButton(view).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             recorder.Calls.ShouldBe(1);
             window.Hide();
-            await WaitUntilAsync(() => recorder.Token.IsCancellationRequested && RecordButton(view).IsEnabled);
+            await WaitUntilAsync(() => recorder.Token.IsCancellationRequested && !Capturing(view));
             window.Show();
             RecordButton(view).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             recorder.Calls.ShouldBe(2);
@@ -190,6 +190,9 @@ public sealed class HotkeyEditorTests
 
     private static Button RecordButton(Control view) => view.GetVisualDescendants().OfType<Button>()
         .Single(b => AutomationProperties.GetName(b) == "Change push-to-talk key");
+
+    private static bool Capturing(Control view) => view.GetVisualDescendants().OfType<Button>()
+        .Single(b => Equals(b.Content, "Cancel")).IsVisible;
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {

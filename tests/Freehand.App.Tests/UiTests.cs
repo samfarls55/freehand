@@ -4,11 +4,13 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Freehand.App.Controls;
 using Freehand.App.Design;
 using Freehand.App.Views;
 using Freehand.Core;
@@ -96,7 +98,7 @@ public sealed class MainWindowTests
             persisted.Data.InjectText.ShouldBeFalse(); persisted.Data.KeepHistory.ShouldBeFalse();
             persisted.Data.PushToTalkKey.ShouldBe(0xA1);
             data.Settings.Update(data.Settings.Data with { PushToTalkKey = 0xA3, KeepHistory = true });
-            view.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Right Ctrl").ShouldBeTrue();
+            view.GetVisualDescendants().OfType<KeyLegend>().Any(k => k.Shortcut == "Right Ctrl").ShouldBeTrue();
             toggles[1].IsChecked.ShouldBe(true);
         }
         finally { window.Close(); }
@@ -180,6 +182,60 @@ public sealed class MainWindowTests
             window.UpdateLayout(); UiCapture.Save(window, $"compact-recording-{width}.png");
             window.ToggleRecording(); window.IsRecording.ShouldBeFalse(); window.RecordLamp.IsLit.ShouldBeFalse();
             window.MinWidth.ShouldBe(720); window.MinHeight.ShouldBe(520);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void First_run_lists_teach_the_shortcut_and_rows_reveal_actions_on_hover()
+    {
+        using var data = new UiData();
+        var window = data.Window(); window.Show();
+        try
+        {
+            window.ShowSection("History"); window.UpdateLayout();
+            window.GetVisualDescendants().OfType<KeyLegend>().Any(k => k.Shortcut == "Right Ctrl").ShouldBeTrue();
+            UiCapture.Save(window, "compact-history-empty-880.png");
+            window.ShowSection("Dictionary"); window.UpdateLayout();
+            UiCapture.Save(window, "compact-dictionary-empty-880.png");
+            data.Seed(); window.ShowSection("History"); window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            var row = window.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("entry"));
+            var actions = row.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Classes.Contains("reveal"));
+            actions.Opacity.ShouldBe(0);
+            var center = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), window)!.Value;
+            window.MouseMove(center); window.UpdateLayout();
+            UiCapture.Save(window, "compact-history-hover-880.png");
+            var tray = new SettingsWindow(data.Settings); tray.Show();
+            try
+            {
+                var groups = tray.GetVisualDescendants().OfType<StackPanel>().First(p => p.Margin.Left > 0);
+                groups.Margin.Left.ShouldBe(Tokens.Space.Gutter); tray.Content.ShouldBeOfType<SettingsView>().Margin.Left.ShouldBe(0);
+                UiCapture.Save(tray, "tray-settings-640.png");
+            }
+            finally { tray.Close(); }
+            row.IsPointerOver.ShouldBeTrue();
+            // The reveal is a short opacity transition driven by the render clock.
+            var deadline = DateTime.UtcNow.AddSeconds(2);
+            while (actions.Opacity < 1 && DateTime.UtcNow < deadline) { Thread.Sleep(16); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
+            actions.Opacity.ShouldBe(1);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void Shortcut_keycaps_show_a_symbol_the_name_and_the_side()
+    {
+        using var data = new UiData(); data.Seed();
+        data.Settings.Update(data.Settings.Data with { PushToTalkKeys = [0xA2, 0x5B, 0x20] });
+        var window = data.Window(); window.Show();
+        try
+        {
+            window.ShowSection("Settings"); window.UpdateLayout();
+            var footer = window.GetVisualDescendants().OfType<KeyLegend>().First(k => k.Shortcut == "Left Ctrl + Left Win + Space");
+            footer.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text)
+                .ShouldBe(["⌃", "Ctrl", "L", "⊞", "Win", "L", "␣", "Space"]);
+            new KeyLegend("Up").GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text).ShouldBe(["↑"]);
+            UiCapture.Save(window, "keycaps-settings-880.png");
         }
         finally { window.Close(); }
     }
@@ -281,9 +337,16 @@ internal static class UiCapture
 {
     internal static void Save(Window window, string name)
     {
+        var directory = Environment.GetEnvironmentVariable("FREEHAND_UI_CAPTURE_DIRECTORY");
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        if (!string.IsNullOrEmpty(directory))
+        {
+            // Headless animations run on wall-clock time; let tab and section motion settle before saving.
+            var settled = DateTime.UtcNow + Tokens.Motion.Stroke * 1.5;
+            while (DateTime.UtcNow < settled) { Thread.Sleep(16); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
+        }
         using var frame = window.CaptureRenderedFrame(); frame.ShouldNotBeNull();
-        if (Environment.GetEnvironmentVariable("FREEHAND_UI_CAPTURE_DIRECTORY") is { Length: > 0 } directory)
+        if (!string.IsNullOrEmpty(directory))
         {
             Directory.CreateDirectory(directory); frame.Save(Path.Combine(directory, name));
         }
