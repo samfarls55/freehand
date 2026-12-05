@@ -68,6 +68,8 @@ foreach ($directory in @($publish, $compiler, $release)) {
 }
 & $Dotnet publish src/Freehand.App/Freehand.App.csproj -c Release -r win-x64 --self-contained true "-p:Version=$version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false "-p:InformationalVersion=$version+$build" --output $publish
 if ($LASTEXITCODE -ne 0) { throw 'Application publish failed' }
+foreach ($asset in $runtimeManifest.Files) { Copy-Item -LiteralPath (Join-Path $RuntimeSource $asset.Name) -Destination $publish -Force }
+if (Get-ChildItem -LiteralPath $publish -Filter '*.gguf' -File -Recurse) { throw 'The GPU model must not ship in the installer.' }
 $modelTarget = Join-Path $publish ('models/' + $manifest.DirectoryName)
 New-Item -ItemType Directory -Force -Path $modelTarget | Out-Null
 foreach ($asset in $manifest.Files) { Copy-Item -LiteralPath (Join-Path $modelCache $asset.Name) -Destination $modelTarget }
@@ -80,8 +82,6 @@ if (-not (Test-Path -LiteralPath $fixtureCache)) {
 $fixture = Join-Path $publish 'fixtures/jfk.wav'
 Copy-Item -LiteralPath $fixtureCache -Destination $fixture
 if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e') { throw 'Speech fixture checksum failed' }
-foreach ($asset in $runtimeManifest.Files) { Copy-Item -LiteralPath (Join-Path $RuntimeSource $asset.Name) -Destination $publish -Force }
-if (Get-ChildItem -LiteralPath $publish -Filter '*.gguf' -File -Recurse) { throw 'The GPU model must not ship in the installer.' }
 Copy-Item -LiteralPath packaging/THIRD-PARTY-NOTICES.txt -Destination $publish -Force
 $notices = Join-Path $publish 'licenses'
 New-Item -ItemType Directory -Force -Path $notices | Out-Null
