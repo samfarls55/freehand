@@ -228,11 +228,11 @@ public sealed class DictationEngine : IAsyncDisposable
     {
         // The recording limit also bounds the queued and retained audio. The reader is
         // sequential because one native recognizer owns the speech worker.
-        var segments = Channel.CreateUnbounded<ReadOnlyMemory<float>>(new UnboundedChannelOptions
+        var segments = Channel.CreateUnbounded<SpeechPiece>(new UnboundedChannelOptions
         {
             SingleReader = true, SingleWriter = true,
         });
-        var audio = new RecordingBuffer(_options.MaxSegmentSeconds, segment => segments.Writer.TryWrite(segment));
+        var audio = new RecordingBuffer(_options.MaxSegmentSeconds, piece => segments.Writer.TryWrite(piece));
         using var decodeStop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var pressAt = Stopwatch.GetTimestamp();
         var load = Task.Run(async () =>
@@ -291,18 +291,23 @@ public sealed class DictationEngine : IAsyncDisposable
             }
         }
     }
-    private async Task<string> DecodeRecordingAsync(ChannelReader<ReadOnlyMemory<float>> segments,
+    private async Task<string> DecodeRecordingAsync(ChannelReader<SpeechPiece> pieces,
         Task<bool> load, IReadOnlyList<DictionaryEntry> entries, CancellationToken cancellationToken)
     {
         if (!await load.ConfigureAwait(false)) throw new InvalidOperationException("Model unavailable");
+        return await DecodeAsync(pieces.ReadAllAsync(cancellationToken), entries, cancellationToken).ConfigureAwait(false);
+    }
+    private async Task<string> DecodeAsync(IAsyncEnumerable<SpeechPiece> pieces, IReadOnlyList<DictionaryEntry> entries,
+        CancellationToken cancellationToken)
+    {
         var bias = DictionaryCorrector.BiasPhrases(entries, _speech.SupportsBiasPhrase);
-        var texts = new List<string>();
-        await foreach (var segment in segments.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        var texts = new List<(string Text, bool IsBridge)>();
+        await foreach (var piece in pieces.ConfigureAwait(false))
         {
-            var text = await _speech.TranscribeAsync(segment, bias, cancellationToken).ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(text)) texts.Add(text.Trim());
+            var text = await _speech.TranscribeAsync(SpeechPauses.ShortenPauses(piece.Audio), bias, cancellationToken).ConfigureAwait(false);
+            texts.Add((text, piece.IsBridge));
         }
-        return string.Join(' ', texts);
+        return SpeechPauses.Join(texts);
     }
     private async Task StopAtLimitAsync(CancellationToken token)
     {
@@ -326,14 +331,8 @@ public sealed class DictationEngine : IAsyncDisposable
                 var loaded = await _speech.LoadAsync(_lifetime.Token).ConfigureAwait(false);
                 if (!loaded) throw new InvalidOperationException("Model unavailable");
                 SetState(DictationState.Transcribing);
-                var texts = new List<string>();
-                var bias = DictionaryCorrector.BiasPhrases(job.Entries, _speech.SupportsBiasPhrase);
-                foreach (var piece in job.Audio)
-                {
-                    var text = await _speech.TranscribeAsync(piece, bias, _lifetime.Token).ConfigureAwait(false);
-                    if (!string.IsNullOrWhiteSpace(text)) texts.Add(text.Trim());
-                }
-                raw = string.Join(' ', texts); break;
+                raw = await DecodeAsync(SpeechPauses.Pieces(job.Audio).ToAsyncEnumerable(), job.Entries, _lifetime.Token).ConfigureAwait(false);
+                break;
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { throw; }
             catch (Exception e)

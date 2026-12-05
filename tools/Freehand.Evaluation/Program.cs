@@ -179,8 +179,11 @@ internal static partial class Program
                     var capture = new ReplayCapture(samples, realtime);
                     var injector = new CountingInjector();
                     var completed = new TaskCompletionSource<DictationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var raw = string.Empty;
+                    // The engine's own transcript before correction: it calls the model for bridges between segments too.
                     await using var engine = new DictationEngine(capture, key, observed, injector, () => [],
-                        options: new DictationOptions { MaxSegmentSeconds = ModelResolver.CpuModel.PreferredMaxSegmentSeconds });
+                        options: new DictationOptions { MaxSegmentSeconds = ModelResolver.CpuModel.PreferredMaxSegmentSeconds },
+                        recorded: (_, _, _, speechText, _) => raw = speechText);
                     engine.Completed += (_, result) => completed.TrySetResult(result);
                     using var monitorStop = new CancellationTokenSource();
                     var peak = new MemoryPeak();
@@ -195,7 +198,6 @@ internal static partial class Program
                     if (outcome.Failure == "CompletionDeadline") await engine.DisposeAsync().ConfigureAwait(false);
                     await monitorStop.CancelAsync().ConfigureAwait(false);
                     await monitor.ConfigureAwait(false);
-                    var raw = string.Join(' ', observed.Pieces);
                     var final = result?.Text ?? string.Empty;
                     if (outcome.Failure is not null) failures.Add(clip.Id + ": " + outcome.Failure);
                     if (result is not null && injector.Count != 1) failures.Add(clip.Id + ": wrong delivery count");
@@ -505,7 +507,6 @@ internal sealed class LinuxResidentReader : IDisposable
 
 internal sealed class ObservedTranscriber(ISpeechSession speech) : ISpeechSession
 {
-    internal List<string> Pieces { get; } = [];
     public ModelState State => speech.State;
     public event EventHandler? Changed { add => speech.Changed += value; remove => speech.Changed -= value; }
     public bool IsReady => speech.IsReady;
@@ -513,14 +514,10 @@ internal sealed class ObservedTranscriber(ISpeechSession speech) : ISpeechSessio
     public ValueTask BeginWorkAsync(CancellationToken cancellationToken) => speech.BeginWorkAsync(cancellationToken);
     public void FinishWork() => speech.FinishWork();
     public void SetIdleTimeout(TimeSpan timeout) => speech.SetIdleTimeout(timeout);
-    public ValueTask ResetAsync(CancellationToken cancellationToken) { Pieces.Clear(); return speech.ResetAsync(cancellationToken); }
+    public ValueTask ResetAsync(CancellationToken cancellationToken) => speech.ResetAsync(cancellationToken);
     public ValueTask<bool> LoadAsync(CancellationToken cancellationToken) => speech.LoadAsync(cancellationToken);
-    public async ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
-    {
-        var text = await speech.TranscribeAsync(samples, biasPhrases, cancellationToken).ConfigureAwait(false);
-        Pieces.Add(text);
-        return text;
-    }
+    public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
+        => speech.TranscribeAsync(samples, biasPhrases, cancellationToken);
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 

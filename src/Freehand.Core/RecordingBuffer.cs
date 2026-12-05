@@ -5,8 +5,9 @@ namespace Freehand.Core;
 /// <summary>
 /// Retains one recording as owned segments, ready for decoding as capture continues. A digitally
 /// silent segment is dropped: there is nothing in it to hear, and the GPU model writes a word for it.
+/// After each sent segment's cut it also sends a bridge across the cut, as soon as enough audio follows it.
 /// </summary>
-internal sealed class RecordingBuffer(int maxSegmentSeconds, Action<ReadOnlyMemory<float>> segmentReady)
+internal sealed class RecordingBuffer(int maxSegmentSeconds, Action<SpeechPiece> pieceReady)
 {
     private readonly List<ReadOnlyMemory<float>> _pending = [];
     private readonly List<ReadOnlyMemory<float>> _segments = [];
@@ -16,6 +17,8 @@ internal sealed class RecordingBuffer(int maxSegmentSeconds, Action<ReadOnlyMemo
     private double _pendingEnergy;
     private const double SilentRms = 0.00001;
     private readonly int _segmentSamples = maxSegmentSeconds * AudioChunk.SampleRate;
+    // The segment before the latest cut, while its bridge waits for the audio after the cut.
+    private ReadOnlyMemory<float> _beforeCut;
 
     internal int Count { get; private set; }
     internal bool IsSilent => Count == 0 || Math.Sqrt(_energy / Count) < SilentRms;
@@ -33,28 +36,46 @@ internal sealed class RecordingBuffer(int maxSegmentSeconds, Action<ReadOnlyMemo
         _energy += added; _pendingEnergy += added;
         while (_pendingSamples > _segmentSamples)
         {
+            if (!_beforeCut.IsEmpty) SendBridge();
             var window = CopyPending(_segmentSamples);
             var cut = AudioSegmenter.FindQuietestPoint(window,
                 _segmentSamples - AudioSegmenter.SilenceSearchSeconds * AudioChunk.SampleRate, _segmentSamples);
             double energy = 0;
             foreach (var sample in window.AsSpan(0, cut)) energy += (double)sample * sample;
             _pendingEnergy = Math.Max(0, _pendingEnergy - energy);
-            Emit(window.AsMemory(0, cut), energy);
+            if (Emit(window.AsMemory(0, cut), energy)) _beforeCut = window.AsMemory(0, cut);
             Consume(cut);
         }
+        if (!_beforeCut.IsEmpty && _pendingSamples >= SpeechPauses.BridgeSideSamples) SendBridge();
     }
 
     internal void Complete()
     {
-        if (_pendingSamples > 0) Emit(CopyPending(_pendingSamples), _pendingEnergy);
+        if (_pendingSamples > 0)
+        {
+            if (!_beforeCut.IsEmpty) SendBridge();
+            Emit(CopyPending(_pendingSamples), _pendingEnergy);
+        }
         _pending.Clear();
         _pendingSamples = 0;
+        _beforeCut = default;
     }
 
-    private void Emit(ReadOnlyMemory<float> segment, double energy)
+    private bool Emit(ReadOnlyMemory<float> segment, double energy)
     {
-        if (Math.Sqrt(energy / segment.Length) < SilentRms) return;
-        _segments.Add(segment); segmentReady(segment);
+        if (Math.Sqrt(energy / segment.Length) < SilentRms) return false;
+        _segments.Add(segment); pieceReady(new SpeechPiece(segment, false));
+        return true;
+    }
+
+    // A bridge into digital silence has no segment after it to join.
+    private void SendBridge()
+    {
+        var after = CopyPending(Math.Min(_pendingSamples, SpeechPauses.BridgeSideSamples));
+        double energy = 0;
+        foreach (var sample in after) energy += (double)sample * sample;
+        if (Math.Sqrt(energy / after.Length) >= SilentRms) pieceReady(new SpeechPiece(SpeechPauses.Bridge(_beforeCut.Span, after), true));
+        _beforeCut = default;
     }
 
     private float[] CopyPending(int count)
