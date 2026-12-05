@@ -95,6 +95,15 @@ internal static class Performance
         new Gate("memory", "<=", MemoryLimitBytes, phase.Memory.GatedPeakBytes, phase.Memory.GatedPeakBytes <= MemoryLimitBytes),
     ];
 
+    /// <summary>
+    /// Warns, without gating, when the benchmark's own process outgrows the interface allowance. The
+    /// allowance stands in for the desktop process, which holds the engine, so this catches engine
+    /// memory growth the allowance would hide.
+    /// </summary>
+    internal static string[] Warnings(PerformancePhase phase) =>
+        phase.Memory.PeakBenchmarkWorkingSetBytes <= phase.Memory.InterfaceAllowanceBytes ? []
+        : [$"The benchmark process peaked at {Megabytes(phase.Memory.PeakBenchmarkWorkingSetBytes)}, above the {Megabytes(phase.Memory.InterfaceAllowanceBytes)} interface allowance. The engine's memory may have grown."];
+
     internal static StringBuilder Table(PerformancePhase phase)
     {
         var table = new StringBuilder();

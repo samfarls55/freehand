@@ -167,13 +167,13 @@ internal static class Benchmark
         var performance = new PerformancePhase(options.RecordingSpeed ? "recording-speed replay" : "accelerated replay", options.FullLatency,
             options.AccuracyOnly, options.Reserves, latency, await memory.StopAsync(options.GpuModel, options.Reserves.InterfaceAllowanceBytes).ConfigureAwait(false), latencyTrials);
         Gate[] gates = [new("accuracy", ">=", AccuracyTarget, accuracy.Overall.Final.Accuracy, accuracy.Overall.Passed), .. Performance.Gates(performance)];
-        gates = options.Conditions?.Count(gates) ?? gates;
+        gates = options.Conditions?.MarkNotCounted(gates) ?? gates;
         var passed = failures.Count == 0 && RunConditions.Passed(gates);
         var report = new BenchmarkReport(DateTimeOffset.UtcNow, SplitName(options.Split), options.TestSet,
             manifestFiles, options.Speech, options.MaxSegmentSeconds, initialLoadMilliseconds,
             accuracy, gates, failures.ToArray(), passed)
         {
-            Conditions = options.Conditions, Performance = performance,
+            Conditions = options.Conditions, Performance = performance, Warnings = Performance.Warnings(performance),
             Dictionary = options.Dictionary is null ? null : new DictionaryUsed(options.Dictionary, Sha256(options.Dictionary), dictionary.Count),
         };
         if (earlier is not null)
@@ -284,6 +284,7 @@ internal static class Benchmark
         table.AppendLine(CultureInfo.InvariantCulture,
             $"silence          {silence.Length,5} clips, {silence.Count(clip => clip.Deliveries > 0)} produced text");
         table.Append(Performance.Table(report.Performance));
+        foreach (var warning in report.Warnings) table.AppendLine("Warning: " + warning);
         foreach (var gate in report.Gates)
             table.AppendLine(CultureInfo.InvariantCulture,
                 $"Gate {gate.Name} {gate.Rule} {gate.Limit}: {(gate.Passed ? "pass" : "FAIL")}{(gate.NotCounted is null ? "" : ", not counted: " + gate.NotCounted)}");
@@ -379,4 +380,6 @@ internal sealed record BenchmarkReport(DateTimeOffset At, string Split, string T
     /// <summary>The dictionary file used, or null when the run had none.</summary>
     public DictionaryUsed? Dictionary { get; init; }
     public required PerformancePhase Performance { get; init; }
+    /// <summary>What deserves a look but does not gate the run.</summary>
+    public string[] Warnings { get; init; } = [];
 }

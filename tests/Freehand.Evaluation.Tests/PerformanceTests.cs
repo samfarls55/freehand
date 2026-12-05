@@ -136,6 +136,27 @@ public sealed class PerformanceTests : IDisposable
         Assert.Equal(1, failing.ExitCode);
     }
 
+    [Fact]
+    public async Task A_benchmark_process_above_the_interface_allowance_warns_without_failing_the_run()
+    {
+        new TestSetFolder(TestSet).Add("names-01", "names", "one two").Write();
+        // The allowance stands in for the desktop process, which holds the engine. A benchmark host
+        // above it means the engine's own memory has grown past what the allowance covers.
+        var memory = new ScriptedMemory(new MemoryReading([new("benchmark", 1, 400_000_000, 0, 0, 0), new("speech", 2, 200_000_000, 0, 0, 0)], null));
+        var speech = new TimedSpeech("one two", _ => 0);
+        using var console = new StringWriter();
+
+        var above = await RunAsync(speech, NoReserves with { InterfaceAllowanceBytes = 345_000_000 }, memory: memory, console: console);
+        var within = await RunAsync(speech, NoReserves with { InterfaceAllowanceBytes = 400_000_000 }, memory: memory);
+
+        var warning = Assert.Single(above.Report.GetProperty("Warnings").EnumerateArray()).GetString();
+        Assert.Equal("The benchmark process peaked at 400.0 MB, above the 345.0 MB interface allowance. The engine's memory may have grown.", warning);
+        Assert.Contains("Warning: " + warning, console.ToString(), StringComparison.Ordinal);
+        Assert.True(Gate(above.Report, "memory").GetProperty("Passed").GetBoolean());
+        Assert.Equal(0, above.ExitCode);
+        Assert.Empty(within.Report.GetProperty("Warnings").EnumerateArray());
+    }
+
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -211,14 +232,14 @@ public sealed class PerformanceTests : IDisposable
         report.GetProperty("Gates").EnumerateArray().Single(gate => gate.GetProperty("Name").GetString() == name);
 
     private async Task<(int ExitCode, JsonElement Report)> RunAsync(ISpeechSession speech, Reserves reserves, bool full = false,
-        IMemoryProbe? memory = null, bool gpuModel = false, RunConditions? conditions = null, bool accuracyOnly = false)
+        IMemoryProbe? memory = null, bool gpuModel = false, RunConditions? conditions = null, bool accuracyOnly = false, TextWriter? console = null)
     {
         var options = new BenchmarkOptions(TestSet, Output)
         {
             Reserves = reserves, FullLatency = full, AccuracyOnly = accuracyOnly, RecordingSpeed = false, GpuModel = gpuModel,
             Memory = memory ?? new ScriptedMemory(new MemoryReading([], null)), Conditions = conditions,
         };
-        var outcome = await Benchmark.RunAsync(options, speech, new RecordingScorer(), TextWriter.Null);
+        var outcome = await Benchmark.RunAsync(options, speech, new RecordingScorer(), console ?? TextWriter.Null);
         using var document = JsonDocument.Parse(await File.ReadAllTextAsync(outcome.ReportPath!));
         return (outcome.ExitCode, document.RootElement.Clone());
     }

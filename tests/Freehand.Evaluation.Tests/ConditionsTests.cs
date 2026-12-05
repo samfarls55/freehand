@@ -45,11 +45,11 @@ public sealed class ConditionsTests : IDisposable
             new("memory", "<=", 700_000_000, 600_000_000, true),
         ];
 
-        var counted = OnPower("battery").Count(gates);
+        var counted = OnPower("battery").MarkNotCounted(gates);
 
         Assert.Equal([null, "battery power", null], counted.Select(gate => gate.NotCounted));
         Assert.True(RunConditions.Passed(counted));
-        Assert.False(RunConditions.Passed(OnPower("AC").Count(gates)));
+        Assert.False(RunConditions.Passed(OnPower("AC").MarkNotCounted(gates)));
     }
 
     [Fact]

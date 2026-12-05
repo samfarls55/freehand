@@ -44,7 +44,8 @@ near 15 minutes. `-Full` replays every spoken clip at recording speed.
 - **Memory** is the highest simultaneous sum of speech worker working sets and shared GPU memory,
   sampled every 10 ms from before the model loads to the end of the run, plus the interface
   allowance, gated at 700,000,000 bytes. The allowance stands in for the whole desktop
-  process, so the benchmark's own process is reported and not added. Dedicated VRAM and private
+  process, so the benchmark's own process is reported and not added. When it peaks above the
+  allowance, the report warns without gating: the engine's memory may have grown. Dedicated VRAM and private
   commit are reported and never gated. GPU gauges come from the app's PDH reader. Missing GPU
   telemetry while a GPU model is active fails the memory gate.
 
