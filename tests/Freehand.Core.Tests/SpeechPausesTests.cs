@@ -15,13 +15,43 @@ public sealed class SpeechPausesTests
     // The bridge also ends a sentence there.
     [InlineData("That's the remodel.", "the remodel. We had", "We had decided.", "That's the remodel. We had decided.")]
     // A comma at the cut is no better than the period, so the period stays.
-    [InlineData("Replace the doors.", "the doors, which should", "Which should save money.", "Replace the doors. Which should save money.")]
+    [InlineData("Replace the doors.", "the doors, we should", "We should save money.", "Replace the doors. We should save money.")]
     // The bridge heard different words around the cut, so it can't say.
-    [InlineData("While a.", "while a recording is", "Cording is in progress.", "While a. Cording is in progress.")]
+    [InlineData("Then we record.", "we recorded it", "It went well.", "Then we record. It went well.")]
     // A segment that ends with a question mark keeps it.
     [InlineData("Can we move it?", "move it to ten", "To ten thirty.", "Can we move it? To ten thirty.")]
     public void A_bridge_decides_the_period_at_a_cut(string before, string bridge, string after, string joined) =>
         SpeechPauses.Join([(before, false), (bridge, true), (after, false)]).ShouldBe(joined);
+
+    [Theory]
+    // A word that cannot end a sentence: the period is a pause, at a cut or inside a segment.
+    [InlineData("First pass worked pretty well. Now it's time for me to. See how it handles long pauses.",
+        "First pass worked pretty well. Now it's time for me to see how it handles long pauses.")]
+    [InlineData("We found the. Camping stove.", "We found the camping stove.")]
+    // A word that continues the sentence before it.
+    [InlineData("It puts a period in that sentence. When it's really one sentence.",
+        "It puts a period in that sentence when it's really one sentence.")]
+    [InlineData("Replace the doors. Which should save money.", "Replace the doors which should save money.")]
+    // "I" and acronyms keep their capitals.
+    [InlineData("It works because. I tested it.", "It works because I tested it.")]
+    [InlineData("Send it to. NASA today.", "Send it to NASA today.")]
+    // Real sentence ends stay, including a sentence that opens with a clause and goes on to its own point.
+    [InlineData("I'd love that. Then we can go.", "I'd love that. Then we can go.")]
+    [InlineData("We'll go with plan A. Then we ship.", "We'll go with plan A. Then we ship.")]
+    [InlineData("People aren't aware of. It should be funny.", "People aren't aware of. It should be funny.")]
+    [InlineData("Piggybacking off the first one. When I look at this box, I want a snappy title.",
+        "Piggybacking off the first one. When I look at this box, I want a snappy title.")]
+    [InlineData("I really like this. When you click the button it should flip over and show a blurb.",
+        "I really like this. When you click the button it should flip over and show a blurb.")]
+    [InlineData("Call Dr. Smith. When you can.", "Call Dr. Smith when you can.")]
+    [InlineData("Is it the? When does it start?", "Is it the? When does it start?")]
+    public void A_period_between_words_that_cannot_part_is_a_pause(string transcript, string joined) =>
+        SpeechPauses.Join([(transcript, false)]).ShouldBe(joined);
+
+    [Fact]
+    public void A_cut_the_bridge_cannot_read_still_joins_a_broken_sentence() =>
+        SpeechPauses.Join([("Now it's time for me to.", false), ("me to. See how", true), ("See how it goes.", false)])
+            .ShouldBe("Now it's time for me to see how it goes.");
 
     [Fact]
     public void Silent_segments_and_their_bridges_are_skipped() =>

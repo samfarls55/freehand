@@ -65,7 +65,8 @@ pauses scored over 200 ms. Completed pieces decode while capture continues. The 
 reads a long pause, or the end of a piece, as the end of a sentence. Pauses between words
 are shortened to half a second before decoding. After each cut, a bridge of two seconds
 on either side also decodes. Where it reads straight through the cut, the period ending
-the earlier piece is dropped. Release
+the earlier piece is dropped. A period the words around it rule out, after "to" or "the",
+or before a short clause starting "when" or "because", is dropped wherever it falls. Release
 drains capture and finishes the tail before correcting and inserting the whole transcript.
 One retained recording supports retry without repeating delivery.
 
