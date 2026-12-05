@@ -73,76 +73,86 @@ $compilerTools = Join-Path $toolDirectory.FullName 'bin/Hostx64/x64'
 
 # Capture vcvars in this process, then invoke tools with PowerShell argument
 # arrays. Output/source paths are never interpolated into shell commands.
-$compilerEnvironment = & $env:ComSpec /d /c "`"$vcvars`" >nul && set"
-if ($LASTEXITCODE -ne 0) { throw 'Visual Studio environment initialization failed.' }
-foreach ($line in $compilerEnvironment) {
-    if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
-}
-# Resolved after vcvars, which adds the CMake and Ninja that Visual Studio bundles.
-$cmakePath = Resolve-NativeTool $CMake
-$ninjaPath = Resolve-NativeTool $Ninja
-
-$downloads = Join-Path $output '_downloads'
-New-Item -ItemType Directory -Path $downloads -Force | Out-Null
-function Get-VerifiedArchive([string]$Provided, [string]$Url, [string]$Hash, [string]$Name) {
-    $path = if ($Provided) { (Resolve-Path -LiteralPath $Provided).Path } else { Join-Path $downloads $Name }
-    if (-not (Test-Path -LiteralPath $path)) { Invoke-WebRequest -Uri $Url -OutFile $path }
-    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $Hash) { throw "Native archive checksum failed: $Name" }
-    return $path
-}
-$sourceInput = Get-VerifiedArchive $SourceArchive $spec.SourceArchive $spec.SourceArchiveSha256 'source.tar.gz'
-$runtimeInput = Get-VerifiedArchive $RuntimeArchive $runtimeSpec.RuntimeArchive $runtimeSpec.RuntimeArchiveSha256 'runtime.tar.gz'
-
-# Each attempt gets fresh source/build directories. Failed attempts remain for
-# diagnosis; no recursive cleanup or changes to an existing checkout occur.
-$attempt = Join-Path $output ('_build/' + [guid]::NewGuid().ToString('N'))
-$source = Join-Path $attempt 'source'
-$runtime = Join-Path $attempt 'runtime'
-$imports = Join-Path $attempt 'imports'
-$build = Join-Path $attempt 'build'
-New-Item -ItemType Directory -Path $source,$runtime,$imports -Force | Out-Null
-# Windows tar cannot create this upstream editor-instruction symlink. It is
-# unrelated to the native build inputs.
-& $tarPath -xzf $sourceInput -C $source --strip-components=1 --exclude '*/ggml/.pi/SYSTEM.md'
-if ($LASTEXITCODE -ne 0) { throw 'Native source extraction failed.' }
-$runtimePrefix = $runtimeSpec.RuntimePrefix
-$runtimeMembers = @($officialFiles | ForEach-Object { "$runtimePrefix/$($_.Name)" })
-& $tarPath -xzf $runtimeInput -C $runtime --strip-components=1 @runtimeMembers
-if ($LASTEXITCODE -ne 0) { throw 'Official GGML extraction failed.' }
-foreach ($file in $officialFiles) {
-    $path = Join-Path $runtime $file.Name
-    if ((Get-Item -LiteralPath $path).Length -ne $file.Size -or
-        (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $file.Sha256) {
-        throw "Official GGML payload checksum failed: $($file.Name)"
+# The caller runs dotnet next in this same process, so the compiler environment
+# is restored afterwards; its Platform=x64 would move MSBuild's output folders.
+$callerEnvironment = [Environment]::GetEnvironmentVariables('Process')
+try {
+    $compilerEnvironment = & $env:ComSpec /d /c "`"$vcvars`" >nul && set"
+    if ($LASTEXITCODE -ne 0) { throw 'Visual Studio environment initialization failed.' }
+    foreach ($line in $compilerEnvironment) {
+        if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
     }
-}
+    # Resolved after vcvars, which adds the CMake and Ninja that Visual Studio bundles.
+    $cmakePath = Resolve-NativeTool $CMake
+    $ninjaPath = Resolve-NativeTool $Ninja
 
-# Absolute --directory confines this trusted, checksum-pinned patch to the
-# fresh extracted source, independently of any enclosing Git checkout.
-& $gitPath apply --check --unsafe-paths "--directory=$source" $patch
-if ($LASTEXITCODE -ne 0) { throw 'Native patch does not match the pinned source.' }
-& $gitPath apply --unsafe-paths "--directory=$source" $patch
-if ($LASTEXITCODE -ne 0) { throw 'Native patch failed.' }
+    $downloads = Join-Path $output '_downloads'
+    New-Item -ItemType Directory -Path $downloads -Force | Out-Null
+    function Get-VerifiedArchive([string]$Provided, [string]$Url, [string]$Hash, [string]$Name) {
+        $path = if ($Provided) { (Resolve-Path -LiteralPath $Provided).Path } else { Join-Path $downloads $Name }
+        if (-not (Test-Path -LiteralPath $path)) { Invoke-WebRequest -Uri $Url -OutFile $path }
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $Hash) { throw "Native archive checksum failed: $Name" }
+        return $path
+    }
+    $sourceInput = Get-VerifiedArchive $SourceArchive $spec.SourceArchive $spec.SourceArchiveSha256 'source.tar.gz'
+    $runtimeInput = Get-VerifiedArchive $RuntimeArchive $runtimeSpec.RuntimeArchive $runtimeSpec.RuntimeArchiveSha256 'runtime.tar.gz'
 
-foreach ($name in @('ggml-base','ggml')) {
-    $dump = & (Join-Path $compilerTools 'dumpbin.exe') /exports (Join-Path $runtime "$name.dll")
-    if ($LASTEXITCODE -ne 0) { throw "Could not read exports: $name" }
-    $exports = foreach ($line in $dump) { if ($line -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(\S+)') { $Matches[1] } }
-    if (-not $exports) { throw "No DLL exports found: $name" }
-    $definition = Join-Path $imports "$name.def"
-    @("LIBRARY $name.dll", 'EXPORTS') + $exports | Set-Content -LiteralPath $definition -Encoding ascii
-    & (Join-Path $compilerTools 'lib.exe') /nologo /machine:x64 "/def:$definition" "/out:$(Join-Path $imports "$name.lib")"
-    if ($LASTEXITCODE -ne 0) { throw "Import-library generation failed: $name" }
+    # Each attempt gets fresh source/build directories. Failed attempts remain for
+    # diagnosis; no recursive cleanup or changes to an existing checkout occur.
+    $attempt = Join-Path $output ('_build/' + [guid]::NewGuid().ToString('N'))
+    $source = Join-Path $attempt 'source'
+    $runtime = Join-Path $attempt 'runtime'
+    $imports = Join-Path $attempt 'imports'
+    $build = Join-Path $attempt 'build'
+    New-Item -ItemType Directory -Path $source,$runtime,$imports -Force | Out-Null
+    # Windows tar cannot create this upstream editor-instruction symlink. It is
+    # unrelated to the native build inputs.
+    & $tarPath -xzf $sourceInput -C $source --strip-components=1 --exclude '*/ggml/.pi/SYSTEM.md'
+    if ($LASTEXITCODE -ne 0) { throw 'Native source extraction failed.' }
+    $runtimePrefix = $runtimeSpec.RuntimePrefix
+    $runtimeMembers = @($officialFiles | ForEach-Object { "$runtimePrefix/$($_.Name)" })
+    & $tarPath -xzf $runtimeInput -C $runtime --strip-components=1 @runtimeMembers
+    if ($LASTEXITCODE -ne 0) { throw 'Official GGML extraction failed.' }
+    foreach ($file in $officialFiles) {
+        $path = Join-Path $runtime $file.Name
+        if ((Get-Item -LiteralPath $path).Length -ne $file.Size -or
+            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $file.Sha256) {
+            throw "Official GGML payload checksum failed: $($file.Name)"
+        }
+    }
+
+    # Absolute --directory confines this trusted, checksum-pinned patch to the
+    # fresh extracted source, independently of any enclosing Git checkout.
+    & $gitPath apply --check --unsafe-paths "--directory=$source" $patch
+    if ($LASTEXITCODE -ne 0) { throw 'Native patch does not match the pinned source.' }
+    & $gitPath apply --unsafe-paths "--directory=$source" $patch
+    if ($LASTEXITCODE -ne 0) { throw 'Native patch failed.' }
+
+    foreach ($name in @('ggml-base','ggml')) {
+        $dump = & (Join-Path $compilerTools 'dumpbin.exe') /exports (Join-Path $runtime "$name.dll")
+        if ($LASTEXITCODE -ne 0) { throw "Could not read exports: $name" }
+        $exports = foreach ($line in $dump) { if ($line -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(\S+)') { $Matches[1] } }
+        if (-not $exports) { throw "No DLL exports found: $name" }
+        $definition = Join-Path $imports "$name.def"
+        @("LIBRARY $name.dll", 'EXPORTS') + $exports | Set-Content -LiteralPath $definition -Encoding ascii
+        & (Join-Path $compilerTools 'lib.exe') /nologo /machine:x64 "/def:$definition" "/out:$(Join-Path $imports "$name.lib")"
+        if ($LASTEXITCODE -ne 0) { throw "Import-library generation failed: $name" }
+    }
+    $configure = @('-S',$source,'-B',$build,'-G','Ninja',"-DCMAKE_MAKE_PROGRAM=$ninjaPath",'-DCMAKE_BUILD_TYPE=Release',
+        '-DTRANSCRIBE_BUILD_SHARED=ON','-DTRANSCRIBE_GGML_BACKEND_DL=ON','-DTRANSCRIBE_BUILD_TESTS=OFF',
+        '-DTRANSCRIBE_BUILD_EXAMPLES=OFF','-DTRANSCRIBE_BUILD_TOOLS=OFF','-DTRANSCRIBE_INSTALL=OFF',
+        '-DTRANSCRIBE_USE_SYSTEM_BLAS=OFF','-DTRANSCRIBE_USE_OPENMP=OFF','-DTRANSCRIBE_METAL=OFF',
+        '-DTRANSCRIBE_VULKAN=OFF','-DTRANSCRIBE_CUDA=OFF',"-DTRANSCRIBE_PREBUILT_GGML_DIR=$runtime", "-DTRANSCRIBE_PREBUILT_IMPLIB_DIR=$imports")
+    & $cmakePath @configure
+    if ($LASTEXITCODE -ne 0) { throw 'Native CMake configuration failed.' }
+    & $cmakePath --build $build --target transcribe --parallel 2
+    if ($LASTEXITCODE -ne 0) { throw 'Native build failed.' }
+} finally {
+    foreach ($name in @([Environment]::GetEnvironmentVariables('Process').Keys)) {
+        if (-not $callerEnvironment.Contains($name)) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+    }
+    foreach ($entry in $callerEnvironment.GetEnumerator()) { [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process') }
 }
-$configure = @('-S',$source,'-B',$build,'-G','Ninja',"-DCMAKE_MAKE_PROGRAM=$ninjaPath",'-DCMAKE_BUILD_TYPE=Release',
-    '-DTRANSCRIBE_BUILD_SHARED=ON','-DTRANSCRIBE_GGML_BACKEND_DL=ON','-DTRANSCRIBE_BUILD_TESTS=OFF',
-    '-DTRANSCRIBE_BUILD_EXAMPLES=OFF','-DTRANSCRIBE_BUILD_TOOLS=OFF','-DTRANSCRIBE_INSTALL=OFF',
-    '-DTRANSCRIBE_USE_SYSTEM_BLAS=OFF','-DTRANSCRIBE_USE_OPENMP=OFF','-DTRANSCRIBE_METAL=OFF',
-    '-DTRANSCRIBE_VULKAN=OFF','-DTRANSCRIBE_CUDA=OFF',"-DTRANSCRIBE_PREBUILT_GGML_DIR=$runtime", "-DTRANSCRIBE_PREBUILT_IMPLIB_DIR=$imports")
-& $cmakePath @configure
-if ($LASTEXITCODE -ne 0) { throw 'Native CMake configuration failed.' }
-& $cmakePath --build $build --target transcribe --parallel 2
-if ($LASTEXITCODE -ne 0) { throw 'Native build failed.' }
 
 Copy-Item -LiteralPath (Join-Path $build 'bin/transcribe.dll') -Destination (Join-Path $output 'transcribe.dll') -Force
 foreach ($file in $officialFiles) {

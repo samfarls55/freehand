@@ -41,13 +41,7 @@ foreach ($asset in $modelManifest.Files) {
         throw "Accuracy model checksum failed: $($asset.Name)"
     }
 }
-if (-not $RuntimeSource) {
-    $RuntimeSource = Join-Path $projectRoot 'artifacts/native-cache/transcribe-0.4.1-freehand-read2'
-    & (Join-Path $projectRoot 'tools/Freehand.Native/prepare.ps1') -OutputDirectory $RuntimeSource
-} else {
-    & (Join-Path $projectRoot 'tools/Freehand.Native/prepare.ps1') -OutputDirectory $RuntimeSource -VerifyOnly
-}
-$runtimeDirectory = (Resolve-Path -LiteralPath $RuntimeSource).Path
+$runtimeDirectory = Initialize-FreehandNativeRuntime $RuntimeSource
 # The SDK can reuse composite component images after switching publish modes.
 # Regenerate them so every image matches this noncomposite publish.
 $appIntermediate = [IO.Path]::GetFullPath((Join-Path $projectRoot 'src/Freehand.App/obj')) + [IO.Path]::DirectorySeparatorChar
@@ -156,6 +150,7 @@ function New-AccuracyProcess {
 $selftest = New-AccuracyProcess
 $selftest.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
 $selftest.ArgumentList.Add('--selftest')
+$selftest.ArgumentList.Add('--gpu-model')
 $check = [Diagnostics.Process]::Start($selftest)
 $check.WaitForExit()
 if ($check.ExitCode -ne 0) { throw "Accuracy preview self-test failed: $($check.ExitCode)" }

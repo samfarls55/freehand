@@ -48,12 +48,7 @@ foreach ($asset in $manifest.Files) {
 }
 # The GPU speech runtime ships in the installer. The GPU model does not: Settings downloads it.
 $runtimeManifest = Get-Content -LiteralPath packaging/accuracy-runtime-manifest.json -Raw | ConvertFrom-Json
-if ($RuntimeSource) {
-    & (Join-Path $projectRoot 'tools/Freehand.Native/prepare.ps1') -OutputDirectory $RuntimeSource -VerifyOnly
-} else {
-    $RuntimeSource = Join-Path $projectRoot 'artifacts/native-cache/transcribe-0.4.1-freehand-read2'
-    & (Join-Path $projectRoot 'tools/Freehand.Native/prepare.ps1') -OutputDirectory $RuntimeSource
-}
+$RuntimeSource = Initialize-FreehandNativeRuntime $RuntimeSource
 foreach ($directory in @($publish, $compiler, $release)) {
     $resolved = [IO.Path]::GetFullPath($directory)
     $allowed = @('publish', 'installer-runtime', 'release') | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $projectRoot "artifacts/$_")) }

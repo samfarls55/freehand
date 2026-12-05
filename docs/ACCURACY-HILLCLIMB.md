@@ -136,6 +136,14 @@ Product configuration (Qwen3-ASR 1.7B Q4_K_M, 8 s, decoder context 1024), `scrip
 
 Accuracy is unchanged from the bake-off on both splits. The first tuning run missed the 10-second gate by 6 ms. These clips decode in one segment after release on the same release path as the bake-off, and per-clip times moved by up to 100 ms in both directions between runs (median +7 ms), so the miss is run-to-run variation. The 10-second class has little margin on this model.
 
+### Held-out exposure after the decision
+
+Each frozen candidate was to get exactly one held-out run. The winner had two more held-out exposures after the decision: the second held-out run above, after the silence fix (`b7f8a7b`), and the held-out clip `names-16` in the dictionary off and on check. Neither tuned anything: the silence fix targets digitally silent segments, which no spoken held-out clip contains, and the dictionary check changed no setting. Held-out accuracy stayed at 96.39%. The decision did not change.
+
+### Open risk: the 10-second latency margin
+
+The GPU model clears the 500 ms gate for 10-second dictations by a few tens of milliseconds, with the 65 ms delivery reserve included: held-out 467 ms in the bake-off and 462 ms after the silence fix. On the tuning split the product configuration measured 506 ms (a fail) and then 488 ms. Run-to-run variation is about the size of the margin, so an ordinary run can fail the gate. The gate stays at 500 ms. Whether to accept this margin, buy more with a shorter segment or a smaller decoder context, or change the gate is Sam's decision at #34.
+
 ## Public-speech hill climb, October 30, 2026
 
 Development status, October 30, 2026. Frozen source `b270da9`, **Qwen3-ASR 1.7B Q4_K_M**, scored **2.7173% normalized WER on the main fresh LibriSpeech 400** and **5.7823% on the separate fresh FLEURS 50**. The unchanged scorer gives **3.0955% across all 450**, with zero operational failures. The secondary set missed 5%; the candidate does not establish under 5% across every dataset or Sam's conversational dictation. Its complete desktop performance run passed the provisional ready-state latency and system RAM limits. On those same 450 recordings, the CPU baseline scored 4.1658%: the candidate made 102 fewer errors, a 25.69% reduction (paired recording bootstrap 95% interval 16.21–34.91%).
