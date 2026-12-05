@@ -18,6 +18,14 @@ public static class Program
     public static int Main(string[] args)
     {
         PlatformFactory.InstallResolver();
+        // These modes open windows, take the foreground or paste. CI opts in; a developer's desktop does not.
+        string[] windowedModes = ["--desktop-delivery-benchmark", "--desktop-benchmark", "--benchmark", "--lifecycle-selftest"];
+        if (args.Any(arg => windowedModes.Contains(arg, StringComparer.Ordinal))
+            && Environment.GetEnvironmentVariable("FREEHAND_DESKTOP_TESTS") != "1")
+        {
+            Console.Error.WriteLine("This mode opens windows on the desktop. Set FREEHAND_DESKTOP_TESTS=1 to run it.");
+            return 1;
+        }
         if (args.Contains("--desktop-delivery-benchmark", StringComparer.Ordinal)
             && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FREEHAND_DATA_DIRECTORY")))
         {
