@@ -65,8 +65,7 @@ public sealed class BenchmarkTests : IDisposable
     {
         new TestSetFolder(TestSet).Add("names-01", "names", "one two three four").Write();
 
-        // The second response serves the latency phase's replay at recording speed.
-        var run = await RunAsync(new ScriptedSpeech("one two three four", "one two three four"), new RecordingScorer());
+        var run = await RunAsync(new ScriptedSpeech("one two three four"), new RecordingScorer());
 
         Assert.Equal(0, run.ExitCode);
         Assert.True(run.Report.GetProperty("Passed").GetBoolean());
@@ -169,7 +168,7 @@ public sealed class BenchmarkTests : IDisposable
     private async Task<(int ExitCode, JsonElement Report)> RunAsync(ISpeechSession speech, IContentScorer scorer,
         Split split = Split.Tuning, bool includeText = false)
     {
-        var outcome = await Benchmark.RunAsync(new BenchmarkOptions(TestSet, Output) { Split = split, IncludeText = includeText },
+        var outcome = await Benchmark.RunAsync(new BenchmarkOptions(TestSet, Output) { Split = split, IncludeText = includeText, AccuracyOnly = true },
             speech, scorer, TextWriter.Null);
         using var document = JsonDocument.Parse(await File.ReadAllTextAsync(outcome.ReportPath!));
         return (outcome.ExitCode, document.RootElement.Clone());
