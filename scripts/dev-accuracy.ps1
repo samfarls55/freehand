@@ -7,6 +7,9 @@ param(
     [switch]$Benchmark
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
+if (-not $BuildOnly -and $env:FREEHAND_DESKTOP_TESTS -ne '1') {
+    throw 'This script opens windows on the desktop. Use -BuildOnly, or set FREEHAND_DESKTOP_TESTS=1 to run it.'
+}
 $dotnetPath = Resolve-FreehandDotnet $Dotnet
 $modelManifest = Get-Content (Join-Path $projectRoot 'packaging/accuracy-model-manifest.json') -Raw | ConvertFrom-Json
 $runtimeManifest = Get-Content (Join-Path $projectRoot 'packaging/accuracy-runtime-manifest.json') -Raw | ConvertFrom-Json
