@@ -52,7 +52,9 @@ amber indicates attention. Keep dictation in the tray and preserve native Window
 ## Verify the affected behavior
 
 Use `dotnet build Freehand.sln -c Release --no-incremental -warnaserror` for compiler and
-analyzer validation. Run the existing tests after behavior changes. Use the published
+analyzer validation. Run the existing tests after behavior changes. For speech, cleanup, and
+formatting changes, run the headless benchmark `pwsh -File ./scripts/benchmark.ps1` and report
+its accuracy. It replays the own-voice test set and opens no window. Use the published
 executable's `--selftest` for packaging checks. Tests that take over the desktop run only with
 `FREEHAND_DESKTOP_TESTS=1`. Never set it on Sam's machine; CI runs them. Hardware claims require an actual microphone,
 physical hotkey, and delivery into a foreground text field.
