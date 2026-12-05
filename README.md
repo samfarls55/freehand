@@ -6,12 +6,15 @@ Freehand is a local dictation app for Windows. Hold Right Ctrl, speak, and relea
 
 The installer includes the speech model and its runtime. You don't need an account, API key, GPU, or separate speech service. Dictation runs offline.
 
+On a PC with a discrete GPU, Settings offers a more accurate GPU speech model as one 1.3 GB download. Dictation keeps using the bundled CPU model until the download verifies.
+
 [Download for Windows x64](https://github.com/samfarls55/freehand/releases/latest) · [Report a problem](https://github.com/samfarls55/freehand/issues) · [Build from source](#build-from-source)
 
 ## What it does
 
 - Dictates into a focused text field with a global push-to-talk key.
 - Runs NVIDIA Parakeet TDT 110M locally through sherpa-onnx, using CPU inference.
+- Runs Qwen3-ASR 1.7B on a discrete GPU through transcribe.cpp and Vulkan, once you download it from Settings.
 - Applies explicit corrections for names, product names, and phrases.
 - Removes fillers, stutters and false starts, with the original available for recovery.
 - Keeps a searchable transcript history, with copy and delete controls.
@@ -94,6 +97,12 @@ To set a custom shortcut, open **Settings**, click the current **Push-to-talk ke
 
 Hold every key in the saved combination to dictate. Releasing any member stops recording. Shortcuts pass through to the foreground app, so choose a combination that won't interfere with your other shortcuts. When your dictation shortcut includes Windows or Alt, Freehand prevents their release from opening Start or activating the app's menu. Other Windows shortcuts still work normally. Windows-reserved combinations such as Ctrl+Alt+Delete, and hardware keys that Windows does not report, cannot be used. Right Alt acts as AltGr on many keyboard layouts.
 
+### GPU speech model
+
+When your PC has a discrete GPU, **Settings > Models** offers **Download** for Qwen3-ASR 1.7B. It downloads once into `%LOCALAPPDATA%\Freehand\models\qwen3-asr-1.7b`, with its license and notice files. You can cancel the download and retry it later; a retry resumes where it stopped. Freehand checks every file's exact size and SHA-256 hash against the pinned manifest before it uses the model, and discards a damaged download. The next dictation uses the GPU model, without reinstalling.
+
+The GPU model loads before the dictation key is armed and stays loaded while Freehand is open. If it fails to load, Freehand uses the CPU model for that session and writes the reason to the diagnostic log. Settings names the model in use. There is no setting to choose a model.
+
 After five minutes without accepted dictation work, the speech worker exits and frees the model's memory. The tray app and hotkey remain ready. The next recording loads the model again. Each recording stops at ten minutes and transcribes the captured audio.
 
 If you change focus during processing or delivery, Freehand keeps the transcript for **Copy**. It doesn't move focus back. If only part of the text arrived, check the target before pasting because Freehand does not automatically repeat delivery. The latest transcript remains available when history is disabled.
@@ -151,6 +160,7 @@ The default data folder is `%LOCALAPPDATA%\Freehand`:
 | `transcripts.jsonl` | Saved transcript history, including pre-cleanup originals when present, only when enabled |
 | `logs/` | Diagnostic states, timing, job IDs, and failure types |
 | `verification/` | Model verification cache |
+| `models/qwen3-asr-1.7b/` | The GPU speech model and its licenses, when downloaded. Delete it to return to the CPU model. |
 | `models/cleanup/` | Unused cleanup model from older versions. You can delete it. |
 | `installer/` | Saved installer for repair |
 

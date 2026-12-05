@@ -124,9 +124,10 @@ public sealed record ModelAsset(string Name, long Size, string Sha256, string? S
 /// <param name="VoiceActivityModel">Speech presence detector file for a GPU model.</param>
 /// <param name="PreferredMaxSegmentSeconds">Longest segment sent while recording continues.</param>
 /// <param name="Runtime"><c>cpu</c> for sherpa-onnx Parakeet, <c>vulkan</c> for transcribe.cpp on a discrete GPU.</param>
+/// <param name="LicenseFiles">License and notice files under <c>packaging/</c> that travel with the model.</param>
 public sealed record ModelManifest(string Version, string DirectoryName, int FeatureDimension, ModelAsset[] Files,
     int DecoderContext = 0, string? DisplayName = null, string? VoiceActivityModel = null, int PreferredMaxSegmentSeconds = 15,
-    string Runtime = "cpu")
+    string Runtime = "cpu", string[]? LicenseFiles = null)
 {
     /// <summary>Whether the model runs on a discrete Vulkan GPU. Its worker never runs it on the CPU.</summary>
     public bool UsesGpu => Runtime == "vulkan";

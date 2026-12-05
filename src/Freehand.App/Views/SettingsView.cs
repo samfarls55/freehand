@@ -36,17 +36,28 @@ public sealed class SettingsView : UserControl
     private readonly TextBlock _modelError = Panels.Text("", Tokens.Fonts.Label);
     private readonly Button _speechFolder = Panels.Button("Open speech folder", quiet: true);
     private readonly Button _bundledModel = Panels.Button("Use bundled speech model", quiet: true);
+    private readonly GpuModelDownloads? _gpuDownloads;
+    private readonly Grid _gpuRow;
+    private readonly TextBlock _gpuLabel = Panels.Text("");
+    private readonly Button _gpuAction = Panels.Button("", primary: true);
+    private readonly ProgressBar _gpuProgress = new()
+    {
+        Minimum = 0, Maximum = 100, Height = Tokens.Space.Tight, MinHeight = Tokens.Space.Tight,
+        CornerRadius = new CornerRadius(Tokens.Radius.Chip), Foreground = Tokens.Brushes.Accent, Background = Tokens.Brushes.Seam,
+    };
     private readonly DispatcherTimer _modelTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private string _speechDirectory = "";
     private bool _syncing;
 
     /// <summary>Builds settings using the existing persistence and preference coordinator.</summary>
-    public SettingsView(AppSettings settings, Composition? composition = null) : this(settings, composition, composition) { }
+    public SettingsView(AppSettings settings, Composition? composition = null) : this(settings, composition, composition, gpuDownloads: composition?.GpuDownloads) { }
 
-    internal SettingsView(AppSettings settings, Composition? composition, IHotkeyRecorder? recorder, bool? servesGpuModel = null)
+    internal SettingsView(AppSettings settings, Composition? composition, IHotkeyRecorder? recorder, bool? servesGpuModel = null, GpuModelDownloads? gpuDownloads = null)
     {
         _settings = settings; _composition = composition;
-        _servesGpuModel = servesGpuModel;
+        _servesGpuModel = servesGpuModel; _gpuDownloads = gpuDownloads;
+        _gpuRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = Tokens.Space.Wide, Margin = new Thickness(0, Tokens.Space.Snug, 0, 0) };
+        Grid.SetColumn(_gpuAction, 1); _gpuRow.Children.Add(_gpuLabel); _gpuRow.Children.Add(_gpuAction);
         // The GPU model stays loaded, so the idle timeout applies to the CPU model only.
         _idleRow = SettingRow("Release model after idle minutes", _idle);
         _residencyRow = SettingRow("Model residency", Panels.Text("While Freehand is open"));
@@ -93,12 +104,14 @@ public sealed class SettingsView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e); _settings.Changed += SettingsChanged;
+        if (_gpuDownloads is not null) _gpuDownloads.Changed += SettingsChanged;
         Synchronize(); _modelTimer.Start();
     }
     /// <inheritdoc />
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _modelTimer.Stop(); _settings.Changed -= SettingsChanged;
+        if (_gpuDownloads is not null) _gpuDownloads.Changed -= SettingsChanged;
         base.OnDetachedFromVisualTree(e);
     }
     private void SettingsChanged(object? sender, EventArgs e)
@@ -141,11 +154,16 @@ public sealed class SettingsView : UserControl
             Directory.CreateDirectory(_composition.Logs.DirectoryPath); _composition.Desktop?.Open(_composition.Logs.DirectoryPath);
         };
         _speechFolder.Click += (_, _) => _composition?.Desktop?.Open(_speechDirectory);
+        _gpuAction.Click += async (_, _) =>
+        {
+            if (_gpuDownloads?.Phase == GpuDownloadPhase.Downloading) _gpuDownloads.Cancel();
+            else if (_gpuDownloads is not null) await _gpuDownloads.StartAsync().ConfigureAwait(true);
+        };
         // A standalone headless view cannot launch platform actions.
         repair.IsEnabled = logs.IsEnabled = _composition is not null;
         return new StackPanel { Spacing = Tokens.Space.Base, Children =
         {
-            StatusRow(_modelName, _modelStatus), _modelError,
+            StatusRow(_modelName, _modelStatus), _modelError, _gpuRow, _gpuProgress,
             new Expander { Header = "Manage", HorizontalAlignment = HorizontalAlignment.Stretch,
                 Content = new WrapPanel { ItemSpacing = Tokens.Space.Snug, LineSpacing = Tokens.Space.Snug, Children =
                 {
@@ -181,6 +199,32 @@ public sealed class SettingsView : UserControl
         _bundledModel.IsVisible = _settings.Data.ModelDirectory is not null;
         // Opening a missing folder throws from the shell, so only offer folders that exist.
         _speechFolder.IsEnabled = _composition is not null && Directory.Exists(located);
+        UpdateGpuDownload();
+    }
+    private void UpdateGpuDownload()
+    {
+        var phase = _gpuDownloads?.Phase ?? GpuDownloadPhase.Hidden;
+        _gpuRow.IsVisible = phase != GpuDownloadPhase.Hidden;
+        _gpuProgress.IsVisible = phase == GpuDownloadPhase.Downloading;
+        if (phase == GpuDownloadPhase.Hidden) return;
+        var model = ModelResolver.GpuModel.Name;
+        var percent = (int)Math.Floor(_gpuDownloads!.Progress * 100);
+        _gpuLabel.Text = phase switch
+        {
+            GpuDownloadPhase.Downloading => $"Downloading {model} · {percent}%",
+            GpuDownloadPhase.Failed => "Download failed",
+            _ => model + " for your GPU",
+        };
+        _gpuLabel.Foreground = phase == GpuDownloadPhase.Failed ? Tokens.Brushes.Attention : Tokens.Brushes.Ink;
+        _gpuAction.Content = phase switch
+        {
+            GpuDownloadPhase.Downloading => "Cancel",
+            GpuDownloadPhase.Failed => "Retry",
+            _ => $"Download {_gpuDownloads.Download.TotalBytes / 1e9:0.0} GB",
+        };
+        // Cream marks the action to take; cancelling is the plain button.
+        _gpuAction.Classes.Set("accent", phase != GpuDownloadPhase.Downloading);
+        _gpuProgress.Value = percent;
     }
     private static ToggleSwitch Switch(string label)
     {

@@ -60,8 +60,6 @@ New-Item -ItemType Directory -Path $output -Force | Out-Null
 function Resolve-NativeTool([string]$Name) {
     return (Get-Command $Name -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 }
-$cmakePath = Resolve-NativeTool $CMake
-$ninjaPath = Resolve-NativeTool $Ninja
 $gitPath = Resolve-NativeTool 'git'
 $tarPath = Resolve-NativeTool 'tar'
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -80,6 +78,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Visual Studio environment initialization faile
 foreach ($line in $compilerEnvironment) {
     if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
 }
+# Resolved after vcvars, which adds the CMake and Ninja that Visual Studio bundles.
+$cmakePath = Resolve-NativeTool $CMake
+$ninjaPath = Resolve-NativeTool $Ninja
 
 $downloads = Join-Path $output '_downloads'
 New-Item -ItemType Directory -Path $downloads -Force | Out-Null
