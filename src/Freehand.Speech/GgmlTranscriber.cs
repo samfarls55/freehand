@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Freehand.Abstractions;
 using Microsoft.Win32.SafeHandles;
 
@@ -103,8 +104,8 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
             .Select(m => m.Value.ToLowerInvariant()).ToArray();
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"[\p{L}\p{N}]+")]
-    private static partial System.Text.RegularExpressions.Regex WordPattern();
+    [GeneratedRegex(@"[\p{L}\p{N}]+")]
+    private static partial Regex WordPattern();
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Pinned owned PCM and fixed vocabulary buffers remain alive for the synchronous native ABI call; lengths are bounded by WorkerProtocol.")]
     private static unsafe string RunNative(SessionHandle session, ReadOnlyMemory<float> samples,
