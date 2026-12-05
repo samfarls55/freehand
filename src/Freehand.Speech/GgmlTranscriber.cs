@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Freehand.Abstractions;
 using Microsoft.Win32.SafeHandles;
 
@@ -8,7 +9,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Freehand.Speech;
 
 // The pinned transcribe.cpp v0.4.1 ABI. One worker owns one sequential session.
-internal sealed class GgmlTranscriber(string modelDirectory, ModelManifest model) : ITranscriber
+internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManifest model) : ITranscriber
 {
     private static readonly float[] PreparationSamples = new float[AudioChunk.SampleRate];
     private SessionHandle? _session;
@@ -74,8 +75,37 @@ internal sealed class GgmlTranscriber(string modelDirectory, ModelManifest model
         if (_session is null || samples.IsEmpty) return ValueTask.FromResult(string.Empty);
         cancellationToken.ThrowIfCancellationRequested();
         if (_speechPresence?.ContainsSpeech(samples) == false) return ValueTask.FromResult(string.Empty);
-        return ValueTask.FromResult(RunNative(_session, samples, biasPhrases, cancellationToken));
+        var text = RunNative(_session, samples, biasPhrases, cancellationToken);
+        // Qwen3-ASR reads the dictionary from its system message. On short audio it can
+        // return that list instead of the speech, so recognize the segment again without it.
+        if (EchoesVocabulary(text, biasPhrases)) text = RunNative(_session, samples, [], cancellationToken);
+        return ValueTask.FromResult(text);
     }
+
+    /// <summary>True when two or more dictionary phrases appear back to back in the order they were sent.</summary>
+    internal static bool EchoesVocabulary(string text, IReadOnlyList<string> phrases)
+    {
+        var words = Words(text);
+        var terms = phrases.Select(Words).Where(t => t.Length > 0).ToArray();
+        for (var start = 0; start < words.Length; start++)
+        {
+            int at = start, last = -1, run = 0;
+            while (true)
+            {
+                var next = Array.FindIndex(terms, last + 1, t => words.AsSpan(at).StartsWith(t));
+                if (next < 0) break;
+                at += terms[next].Length; last = next; run++;
+            }
+            if (run >= 2) return true;
+        }
+        return false;
+
+        static string[] Words(string value) => WordPattern().Matches(value.Normalize(NormalizationForm.FormC))
+            .Select(m => m.Value.ToLowerInvariant()).ToArray();
+    }
+
+    [GeneratedRegex(@"[\p{L}\p{N}]+")]
+    private static partial Regex WordPattern();
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Pinned owned PCM and fixed vocabulary buffers remain alive for the synchronous native ABI call; lengths are bounded by WorkerProtocol.")]
     private static unsafe string RunNative(SessionHandle session, ReadOnlyMemory<float> samples,
