@@ -46,6 +46,13 @@ public sealed class SpeechPausesTests
     }
 
     [Fact]
+    public void A_quiet_phrase_between_louder_words_is_speech_not_a_pause()
+    {
+        var audio = Speech(1).Concat(Speech(2, 0.005f)).Concat(Speech(1)).ToArray();
+        SpeechPauses.ShortenPauses(audio).ToArray().ShouldBe(audio);
+    }
+
+    [Fact]
     public void Retained_segments_replay_with_a_bridge_across_each_cut()
     {
         ReadOnlyMemory<float>[] segments = [Speech(3), Speech(1), Speech(3)];
@@ -56,8 +63,9 @@ public sealed class SpeechPausesTests
     }
 
     // A tone at speech level, and room noise well under it.
-    private static float[] Speech(double seconds) => Enumerable.Range(0, (int)(seconds * AudioChunk.SampleRate))
-        .Select(i => 0.1f * MathF.Sin(i * 0.1f)).ToArray();
+    // A tone with the given RMS level.
+    private static float[] Speech(double seconds, float level = 0.1f) => Enumerable.Range(0, (int)(seconds * AudioChunk.SampleRate))
+        .Select(i => level * MathF.Sqrt(2) * MathF.Sin(i * 0.1f)).ToArray();
 
     private static float[] Silence(double seconds) => Enumerable.Range(0, (int)(seconds * AudioChunk.SampleRate))
         .Select(i => i % 2 == 0 ? 0.0002f : -0.0002f).ToArray();

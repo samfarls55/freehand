@@ -25,7 +25,9 @@ internal static class SpeechPauses
     // A pause longer than this is shortened to it. Ordinary gaps between sentences are shorter.
     private const int KeptPauseFrames = 25;
     // A quiet frame is below three times the segment's noise floor, kept between digital silence and quiet speech.
-    private const float MinimumQuiet = 0.0001f, MaximumQuiet = 0.01f;
+    // Room noise on Sam's microphone measures 0.0002 to 0.001 RMS. Without speech pauses, the quietest frames are
+    // speech, so the cap keeps a sustained quiet phrase at 0.005 from being cut as a pause.
+    private const float MinimumQuiet = 0.0001f, MaximumQuiet = 0.003f;
 
     /// <summary>Shortens every pause between words longer than half a second to half a second.</summary>
     internal static ReadOnlyMemory<float> ShortenPauses(ReadOnlyMemory<float> samples)
