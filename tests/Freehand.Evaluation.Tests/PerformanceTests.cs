@@ -8,6 +8,22 @@ namespace Freehand.Evaluation.Tests;
 public sealed class PerformanceTests : IDisposable
 {
     private static readonly Reserves NoReserves = new(0, 0, "test", "test", "test");
+    // Latency is wall-clock time. The first run through the engine pays JIT, which under CI coverage
+    // instrumentation can exceed the 500 ms gate on its own, so one throwaway run warms the path first.
+    private static readonly Lazy<Task> WarmUp = new(async () =>
+    {
+        var root = Path.Combine(Path.GetTempPath(), "freehand-performance-warmup-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            new TestSetFolder(Path.Combine(root, "test-set")).Add("warm-up", "short", "one two").Write();
+            var options = new BenchmarkOptions(Path.Combine(root, "test-set"), Path.Combine(root, "out"))
+            {
+                Reserves = NoReserves, RecordingSpeed = false, Memory = new ScriptedMemory(new MemoryReading([], null)),
+            };
+            await Benchmark.RunAsync(options, new TimedSpeech("one two", _ => 0), new RecordingScorer(), TextWriter.Null);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    });
     private readonly string _root = Path.Combine(Path.GetTempPath(), "freehand-performance-" + Guid.NewGuid().ToString("N"));
     private string TestSet => Path.Combine(_root, "test-set");
     private string Output => Path.Combine(_root, "out");
@@ -240,6 +256,7 @@ public sealed class PerformanceTests : IDisposable
     private async Task<(int ExitCode, JsonElement Report)> RunAsync(ISpeechSession speech, Reserves reserves, bool full = false,
         IMemoryProbe? memory = null, bool gpuModel = false, RunConditions? conditions = null, bool accuracyOnly = false, TextWriter? console = null)
     {
+        await WarmUp.Value;
         var options = new BenchmarkOptions(TestSet, Output)
         {
             Reserves = reserves, FullLatency = full, AccuracyOnly = accuracyOnly, RecordingSpeed = false, GpuModel = gpuModel,
