@@ -20,8 +20,6 @@ public partial class App : Application
     private bool _quitting;
     private Task _quitTask = Task.CompletedTask;
     private int _feedbackPending;
-    private Version? _lastPromptedUpdate;
-    private UpdateWindow? _updateWindow;
     /// <inheritdoc />
     public override void Initialize()
     {
@@ -181,23 +179,13 @@ public partial class App : Application
         var text = _composition.IsPreparingSpeech ? "Freehand preparing speech"
             : _composition.PreparationError is not null ? "Freehand needs attention"
             : state == DictationState.Idle && !_composition.IsDictationReady ? "Freehand speech unavailable"
+            : state == DictationState.Idle && _composition.Updates?.Snapshot.Phase == UpdatePhase.Available ? "Freehand update available"
             : state == DictationState.Idle ? "Freehand ready" : "Freehand " + state.ToString().ToLowerInvariant();
         var icons = TrayIcon.GetIcons(this);
         if (icons is not null) foreach (var icon in icons) icon.ToolTipText = text;
         _indicator.Update(!_main.IsVisible || _main.WindowState == WindowState.Minimized,
             state, engine?.CurrentJobId ?? Guid.Empty, engine?.Level ?? 0, engine?.Feedback);
-        if (_composition.Updates is { } updates)
-        {
-            if (updates.Snapshot is { Phase: UpdatePhase.Available, Package: { } package }
-                && state == DictationState.Idle && package.Version != _lastPromptedUpdate)
-            {
-                _lastPromptedUpdate = package.Version;
-                _updateWindow?.Close(); _updateWindow = new UpdateWindow(updates);
-                _updateWindow.Closed += (_, _) => _updateWindow = null;
-                _updateWindow.Show();
-            }
-            if (updates.Snapshot.Phase == UpdatePhase.Ready) _ = _composition.TryInstallUpdateAsync();
-        }
+        if (_composition.Updates?.Snapshot.Phase == UpdatePhase.Ready) _ = _composition.TryInstallUpdateAsync();
     }
     private void RequestQuit() { if (!_quitting && _quitTask.IsCompleted) _quitTask = QuitAsync(); }
     internal static bool CanRequestInstallerShutdown(bool quitting, Task quitTask) => !quitting && quitTask.IsCompleted;
@@ -216,7 +204,6 @@ public partial class App : Application
             if (!await dialog.ShowDialog<bool>(_main).ConfigureAwait(true)) return;
         }
         _quitting = true;
-        _updateWindow?.Close();
         try
         {
             _indicator?.Dispose();

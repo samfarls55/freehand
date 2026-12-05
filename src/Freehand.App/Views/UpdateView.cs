@@ -7,7 +7,7 @@ using Freehand.Core.Updates;
 
 namespace Freehand.App.Views;
 
-/// <summary>Shared update controls for Settings and the non-activating prompt.</summary>
+/// <summary>Shared update controls for Settings and the main window's update banner.</summary>
 internal sealed class UpdateView : UserControl
 {
     private readonly UpdateService? _updates;
@@ -27,10 +27,16 @@ internal sealed class UpdateView : UserControl
         {
             _later = Panels.Button("Later", quiet: true); _later.Click += (_, _) => defer(); actions.Children.Add(_later);
         }
-        Content = new StackPanel { Spacing = Tokens.Space.Base, Children =
+        if (defer is null) Content = new StackPanel { Spacing = Tokens.Space.Base, Children = { _status, actions } };
+        else
         {
-            _status, actions,
-        } };
+            // The banner keeps the offer on one line so it costs the history as little height as possible.
+            _status.VerticalAlignment = VerticalAlignment.Center; _status.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+            actions.VerticalAlignment = VerticalAlignment.Center;
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = Tokens.Space.Roomy, MinHeight = Tokens.Size.InputHeight, Children = { _status, actions } };
+            Grid.SetColumn(actions, 1);
+            Content = row;
+        }
         Synchronize();
     }
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)

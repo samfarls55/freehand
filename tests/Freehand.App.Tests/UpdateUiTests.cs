@@ -23,24 +23,51 @@ public sealed class UpdateUiTests
     }
 
     [AvaloniaFact]
-    public async Task Update_offer_does_not_activate_and_waits_after_user_acceptance()
+    public async Task Update_offer_waits_in_the_main_window_and_installs_only_after_acceptance()
     {
         var source = new Source();
         await using var updates = new UpdateService(source, new Installer(), new Version(1, 0, 0), "unused", "unused", () => false);
-        await updates.CheckAsync();
-        var window = new UpdateWindow(updates); window.Show(); window.UpdateLayout();
+        using var data = new UiData(); data.Seed();
+        var window = new MainWindow(null, data.Store, data.Dictionary, data.Settings, updates); window.Show(); window.UpdateLayout();
         try
         {
-            window.ShowActivated.ShouldBeFalse();
-            window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Freehand 1.0.1 is available").ShouldBeTrue();
+            var banner = window.GetVisualDescendants().OfType<UpdateView>().Single();
+            banner.IsEffectivelyVisible.ShouldBeFalse();
+            UiCapture.Save(window, "compact-update-none.png");
+            await updates.CheckAsync();
+            Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            banner.IsEffectivelyVisible.ShouldBeTrue();
+            banner.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Freehand 1.0.1 is available").ShouldBeTrue();
             source.Downloads.ShouldBe(0);
             UiCapture.Save(window, "compact-update-offer.png");
-            window.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Update"))
+            banner.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Update"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
             source.Downloads.ShouldBe(1); updates.Snapshot.Phase.ShouldBe(UpdatePhase.Ready);
-            window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Update ready. Waiting for dictation to finish.").ShouldBeTrue();
+            banner.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Update ready. Waiting for dictation to finish.").ShouldBeTrue();
             UiCapture.Save(window, "compact-update-waiting.png");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task Later_hides_the_update_banner_for_that_version()
+    {
+        await using var updates = new UpdateService(new Source(), new Installer(), new Version(1, 0, 0), "unused", "unused", () => false);
+        using var data = new UiData();
+        var window = new MainWindow(null, data.Store, data.Dictionary, data.Settings, updates); window.Show();
+        try
+        {
+            await updates.CheckAsync();
+            Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            var banner = window.GetVisualDescendants().OfType<UpdateView>().Single();
+            banner.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Later"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            banner.IsEffectivelyVisible.ShouldBeFalse();
+            await updates.CheckAsync();
+            Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            banner.IsEffectivelyVisible.ShouldBeFalse();
         }
         finally { window.Close(); }
     }
