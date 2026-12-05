@@ -98,7 +98,14 @@ foreach ($library in $assets.libraries.GetEnumerator()) {
     }
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'packaging/accuracy-NOTICES.txt') -Destination (Join-Path $publishDirectory 'THIRD-PARTY-NOTICES.txt') -Force
-$modelTarget = Join-Path $publishDirectory ('models/' + $modelManifest.DirectoryName)
+# The app serves the GPU model from the data profile and keeps the bundled CPU model as its fallback.
+$cpuManifest = Get-Content (Join-Path $projectRoot 'packaging/model-manifest.json') -Raw | ConvertFrom-Json
+$cpuModel = Find-FreehandModelDirectory $null
+if (-not $cpuModel) { throw 'The CPU model was not found. Run scripts/build-release.ps1 once to cache it.' }
+$cpuTarget = Join-Path $publishDirectory ('models/' + $cpuManifest.DirectoryName)
+New-Item -ItemType Directory -Force -Path $cpuTarget | Out-Null
+foreach ($asset in $cpuManifest.Files) { Copy-Item -LiteralPath (Join-Path $cpuModel $asset.Name) -Destination $cpuTarget -Force }
+$modelTarget = Join-Path $dataDirectory ('models/' + $modelManifest.DirectoryName)
 New-Item -ItemType Directory -Force -Path $modelTarget | Out-Null
 foreach ($asset in $modelManifest.Files) {
     $destination = Join-Path $modelTarget $asset.Name
@@ -124,14 +131,13 @@ Copy-Item -LiteralPath $fixtureCache -Destination $fixture -Force
 if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ine '59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e') { throw 'Fixture checksum failed.' }
 $settingsPath = Join-Path $dataDirectory 'settings.json'
 $settings = if (Test-Path -LiteralPath $settingsPath) { Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json -AsHashtable } else { @{} }
-$settings.ModelDirectory = $modelTarget
+$settings.Remove('ModelDirectory')
 $settings.StartAtLogin = $false
 $settings | ConvertTo-Json | Set-Content -LiteralPath $settingsPath
 $executable = Join-Path $publishDirectory 'Freehand.App.exe'
 @"
 @echo off
 set "FREEHAND_DATA_DIRECTORY=$dataDirectory"
-set "FREEHAND_MODEL_PROFILE=accuracy-vulkan"
 set "GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1"
 set "GGML_VK_DISABLE_COOPMAT2=1"
 set "GGML_VK_VISIBLE_DEVICES="
@@ -142,7 +148,6 @@ function New-AccuracyProcess {
     $start.UseShellExecute = $false
     $start.WorkingDirectory = $publishDirectory
     $start.Environment['FREEHAND_DATA_DIRECTORY'] = $dataDirectory
-    $start.Environment['FREEHAND_MODEL_PROFILE'] = 'accuracy-vulkan'
     $start.Environment['GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM'] = '1'
     $start.Environment['GGML_VK_DISABLE_COOPMAT2'] = '1'
     $start.Environment.Remove('GGML_VK_VISIBLE_DEVICES') | Out-Null

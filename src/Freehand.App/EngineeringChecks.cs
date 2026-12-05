@@ -71,58 +71,68 @@ internal static class EngineeringChecks
         }
         catch (Exception e) { Console.Error.WriteLine("Desktop check failed: " + e); return 1; }
     }
+    /// <summary>Checks the bundled CPU model, and the GPU model too when it is installed in the data profile.</summary>
     internal static async Task<int> CheckSpeechAsync()
     {
         try
         {
             var audio = ReadFixture();
-            using var models = new ModelResolver();
-            string? rejection = null;
-            var invalidAudio = new float[] { 1.1f };
-            await using var speech = new SpeechWorkerClient(PlatformFactory.CreateWorkerLauncher() ?? throw new InvalidOperationException("Worker launcher unavailable"), models,
-                reportFailure: (_, reason) => rejection = reason);
-            for (var run = 0; run < 2; run++)
+            using (var cpu = new ModelResolver())
+                await CheckModelAsync(cpu, ModelResolver.CpuModel, audio).ConfigureAwait(false);
+            if (Directory.Exists(ServedSpeech.InstalledGpuDirectory))
             {
-                await speech.BeginWorkAsync(CancellationToken.None).ConfigureAwait(false);
-                if (!await speech.LoadAsync(CancellationToken.None).ConfigureAwait(false)) throw new IOException("Bundled model invalid");
-                rejection = null;
-                try
-                {
-                    await speech.TranscribeAsync(invalidAudio, [], CancellationToken.None).ConfigureAwait(false);
-                    throw new IOException("Worker accepted out-of-range audio");
-                }
-                catch (InvalidDataException) when (rejection == "InvalidAudio") { }
-                if (ModelResolver.UsesAcceleratedModel && run == 0)
-                {
-                    // Prepare the GPU's shader variants with public voiced audio;
-                    // a speech detector correctly skips all-zero warmups.
-                    var preparation = Stopwatch.GetTimestamp();
-                    foreach (var seconds in new[] { 15, 8, 4, 1 })
-                    {
-                        var preparationAudio = new float[seconds * AudioChunk.SampleRate];
-                        for (var sample = 0; sample < preparationAudio.Length; sample++) preparationAudio[sample] = audio[sample % audio.Length];
-                        if (string.IsNullOrWhiteSpace(await speech.TranscribeAsync(preparationAudio, [], CancellationToken.None).ConfigureAwait(false)))
-                            throw new InvalidDataException("GPU preparation speech produced no transcript");
-                    }
-                    Console.WriteLine(FormattableString.Invariant($"  GPU shader preparation: {Stopwatch.GetElapsedTime(preparation).TotalMilliseconds:F0} ms"));
-                }
-                var text = await speech.TranscribeAsync(audio, [], CancellationToken.None).ConfigureAwait(false);
-                CheckFixtureText(text);
-                CheckFixtureText(await speech.TranscribeAsync(audio, ["fellow Americans", "country"], CancellationToken.None).ConfigureAwait(false));
-                CheckFixtureText(await speech.TranscribeAsync(audio, [], CancellationToken.None).ConfigureAwait(false));
-                // The old NeMo hard log floor returned no words at this level.
-                // Exercise the packaged feature extractor without changing microphone gain.
-                var quiet = audio.Select(sample => sample * 0.001f).ToArray();
-                CheckFixtureText(await speech.TranscribeAsync(quiet, [], CancellationToken.None).ConfigureAwait(false));
-                if (!string.IsNullOrWhiteSpace(await speech.TranscribeAsync(new float[audio.Length], [], CancellationToken.None).ConfigureAwait(false)))
-                    throw new InvalidDataException("Silent fixture produced a transcript");
-                speech.FinishWork(); await speech.ResetAsync(CancellationToken.None).ConfigureAwait(false);
-                if (speech.WorkerId is not null) throw new IOException("Worker did not stop");
+                using var gpu = new ModelResolver(ServedSpeech.InstalledGpuDirectory, manifest: ModelResolver.GpuModel);
+                await CheckModelAsync(gpu, ModelResolver.GpuModel, audio).ConfigureAwait(false);
             }
-            Console.WriteLine("  [ok] invalid-audio reason and recovery, bundled model, known and quiet speech, silence, per-recording hotwords, worker stop and restart");
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine("Speech check failed: " + e); return 1; }
+    }
+    private static async Task CheckModelAsync(ModelResolver models, ModelManifest model, float[] audio)
+    {
+        string? rejection = null;
+        var invalidAudio = new float[] { 1.1f };
+        await using var speech = new SpeechWorkerClient(PlatformFactory.CreateWorkerLauncher() ?? throw new InvalidOperationException("Worker launcher unavailable"), models,
+            new WorkerOptions { Model = model }, reportFailure: (_, reason) => rejection = reason);
+        for (var run = 0; run < 2; run++)
+        {
+            await speech.BeginWorkAsync(CancellationToken.None).ConfigureAwait(false);
+            if (!await speech.LoadAsync(CancellationToken.None).ConfigureAwait(false)) throw new IOException(model.Name + " model invalid");
+            rejection = null;
+            try
+            {
+                await speech.TranscribeAsync(invalidAudio, [], CancellationToken.None).ConfigureAwait(false);
+                throw new IOException("Worker accepted out-of-range audio");
+            }
+            catch (InvalidDataException) when (rejection == "InvalidAudio") { }
+            if (model.UsesGpu && run == 0)
+            {
+                // Prepare the GPU's shader variants with public voiced audio;
+                // a speech detector correctly skips all-zero warmups.
+                var preparation = Stopwatch.GetTimestamp();
+                foreach (var seconds in new[] { 15, 8, 4, 1 })
+                {
+                    var preparationAudio = new float[seconds * AudioChunk.SampleRate];
+                    for (var sample = 0; sample < preparationAudio.Length; sample++) preparationAudio[sample] = audio[sample % audio.Length];
+                    if (string.IsNullOrWhiteSpace(await speech.TranscribeAsync(preparationAudio, [], CancellationToken.None).ConfigureAwait(false)))
+                        throw new InvalidDataException("GPU preparation speech produced no transcript");
+                }
+                Console.WriteLine(FormattableString.Invariant($"  GPU shader preparation: {Stopwatch.GetElapsedTime(preparation).TotalMilliseconds:F0} ms"));
+            }
+            var text = await speech.TranscribeAsync(audio, [], CancellationToken.None).ConfigureAwait(false);
+            CheckFixtureText(text);
+            CheckFixtureText(await speech.TranscribeAsync(audio, ["fellow Americans", "country"], CancellationToken.None).ConfigureAwait(false));
+            CheckFixtureText(await speech.TranscribeAsync(audio, [], CancellationToken.None).ConfigureAwait(false));
+            // The old NeMo hard log floor returned no words at this level.
+            // Exercise the packaged feature extractor without changing microphone gain.
+            var quiet = audio.Select(sample => sample * 0.001f).ToArray();
+            CheckFixtureText(await speech.TranscribeAsync(quiet, [], CancellationToken.None).ConfigureAwait(false));
+            if (!string.IsNullOrWhiteSpace(await speech.TranscribeAsync(new float[audio.Length], [], CancellationToken.None).ConfigureAwait(false)))
+                throw new InvalidDataException("Silent fixture produced a transcript");
+            speech.FinishWork(); await speech.ResetAsync(CancellationToken.None).ConfigureAwait(false);
+            if (speech.WorkerId is not null) throw new IOException("Worker did not stop");
+        }
+        Console.WriteLine("  [ok] " + model.Name + ": invalid-audio reason and recovery, model, known and quiet speech, silence, per-recording hotwords, worker stop and restart");
     }
     internal static async Task<int> BenchmarkAsync(string output)
     {
@@ -135,8 +145,11 @@ internal static class EngineeringChecks
         ITextDeliveryHotkeySource? deliveryHotkey = null, bool realtimeWarmCapture = false, bool coldOnly = false,
         bool readyOnly = false, BenchmarkReplayContext? context = null)
     {
+        // The resident worker is the app's GPU model. Every other worker here runs the CPU model.
+        var model = context?.ResidentPolicy == true ? ModelResolver.GpuModel : ModelResolver.CpuModel;
         var report = new BenchmarkReport
         {
+            ModelName = model.Name, ModelVersion = model.Version,
             RealtimeWarmCapture = realtimeWarmCapture,
             ResidentPolicy = context?.ResidentPolicy == true,
             StartupLoadMilliseconds = context?.StartupLoadMilliseconds,
@@ -168,7 +181,7 @@ internal static class EngineeringChecks
             var capture = new FixtureCapture(audio);
             var key = new ScriptedKey(deliveryHotkey);
             await using (var engine = new DictationEngine(capture, key, speech, injector, () => [], foreground: desktop, injectEnabled: () => probe is not null,
-                options: new DictationOptions { MaxSegmentSeconds = ModelResolver.PreferredMaxSegmentSeconds }))
+                options: new DictationOptions { MaxSegmentSeconds = model.PreferredMaxSegmentSeconds }))
             {
                 var completed = 0;
                 engine.Completed += (_, _) => completed++;
@@ -331,7 +344,7 @@ internal static class EngineeringChecks
             observeSession?.Invoke(timeoutSpeech);
             capture = new FixtureCapture(audio); key = new ScriptedKey(deliveryHotkey);
             await using (var engine = new DictationEngine(capture, key, timeoutSpeech, injector, () => [], injectEnabled: () => false,
-                options: new DictationOptions { MaxSegmentSeconds = ModelResolver.PreferredMaxSegmentSeconds }))
+                options: new DictationOptions { MaxSegmentSeconds = ModelResolver.CpuModel.PreferredMaxSegmentSeconds }))
             {
                 capture.Prepare(); key.Press(); await capture.Started.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); key.Release();
                 await WaitAsync(() => engine.State == DictationState.AwaitingRetry, TimeSpan.FromSeconds(90)).ConfigureAwait(false);
@@ -533,7 +546,7 @@ internal sealed class BenchmarkReport
     public List<double> ReadyInferenceMilliseconds { get; } = [];
     public List<double> ReadyReleaseToTranscriptMilliseconds { get; } = [];
     public List<double> ReadyReleaseToFullInputMilliseconds { get; } = [];
-    public string ModelName { get; init; } = ModelResolver.DisplayName;
+    public string ModelName { get; init; } = ModelResolver.CpuModel.Name;
     public string ModelVersion { get; init; } = ModelResolver.Version;
     public string Runtime { get; init; } = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription;
     public int LogicalProcessors { get; init; } = Environment.ProcessorCount;

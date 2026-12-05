@@ -55,9 +55,9 @@ public sealed class ConditionsTests : IDisposable
     [Fact]
     public void Reading_the_conditions_of_this_machine_names_the_selected_speech_model_and_a_power_source()
     {
-        var conditions = RunConditions.Read(typeof(ConditionsTests).Assembly.Location, Freehand.Speech.ModelResolver.Selected, maxSegmentSeconds: 30);
+        var conditions = RunConditions.Read(typeof(ConditionsTests).Assembly.Location, Freehand.Speech.ModelResolver.CpuModel, maxSegmentSeconds: 30);
 
-        Assert.Equal(Freehand.Speech.ModelResolver.DisplayName, conditions.Model.Name);
+        Assert.Equal(Freehand.Speech.ModelResolver.CpuModel.Name, conditions.Model.Name);
         Assert.Equal("cpu", conditions.Model.Profile);
         Assert.Equal(30, conditions.Model.MaxSegmentSeconds);
         Assert.True(conditions.Power is "AC" or "battery" or "unknown");

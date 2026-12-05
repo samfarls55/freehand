@@ -95,7 +95,7 @@ internal static class Benchmark
         }
         if (timeoutSeconds is < 1 or > 300) throw new ArgumentException("Completion timeout must be 1-300 seconds.");
         if (!File.Exists(app)) throw new FileNotFoundException("Worker executable missing", app);
-        var manifest = manifestPath is null ? ModelResolver.Selected : ModelManifest.Read(manifestPath);
+        var manifest = manifestPath is null ? ModelResolver.CpuModel : ModelManifest.Read(manifestPath);
         var segmentSeconds = maxSegmentSeconds ?? manifest.PreferredMaxSegmentSeconds;
         if (segmentSeconds is < 1 or > AudioSegmenter.SegmentCeilingSeconds) throw new ArgumentException("Maximum segment length must be 1-60 seconds.");
         var conditions = RunConditions.Read(app, manifest, segmentSeconds);
