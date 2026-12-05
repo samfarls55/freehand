@@ -34,7 +34,13 @@ running. Explicit Quit shuts it down.
 ## Capabilities and constraints
 
 - Local English speech recognition uses Parakeet TDT 110M through sherpa-onnx on the CPU.
-  The installer includes the speech model and runtime. Dictation works offline.
+  The installer includes the speech model and runtime. Dictation works offline. Freehand
+  needs no GPU.
+- On a discrete GPU, Settings offers Qwen3-ASR 1.7B, a more accurate GPU model, as one
+  download into the data profile. It is too large for the installer, which ships only its
+  Vulkan runtime. The download verifies every file's size and SHA-256 hash and installs the
+  model's license and notice files. The CPU model serves dictation until then, and again if
+  the GPU model fails to load.
 - Transcripts appear after the user releases the key. The current product does not
   provide a live text stream while the user speaks.
 - History supports search, copying, deletion, and bounded pages.

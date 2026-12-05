@@ -19,6 +19,7 @@ if ($CliArguments[0] -eq 'publish') {
     New-Item -ItemType Directory -Path $output -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $output 'Freehand.App.exe') -Value 'fixture app'
     Set-Content -LiteralPath (Join-Path $output 'Freehand.Installer.exe') -Value 'fixture installer'
+    if ($env:FREEHAND_TEST_PUBLISH_GGUF) { Set-Content -LiteralPath (Join-Path $output 'stray.gguf') -Value 'fixture model' }
 }
 '@ | Set-Content -LiteralPath $sdk
     Set-Content -LiteralPath (Join-Path (Split-Path -Parent $sdk) 'LICENSE.txt') -Value 'fixture license'
@@ -50,6 +51,17 @@ BeforeEach {
         ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $fixtureRoot 'packaging/model-manifest.json')
     @{ libraries = @{}; packageFolders = @{ (Split-Path -Parent $sdk) = @{} } } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $fixtureRoot 'src/Freehand.App/obj/project.assets.json')
     Set-Content -LiteralPath (Join-Path $fixtureRoot 'packaging/THIRD-PARTY-NOTICES.txt') -Value 'fixture notices'
+    # The GPU speech runtime: a stub preparation step stands in for the native build.
+    @{ Files = @(@{ Name = 'transcribe.dll' }); Licenses = @(@{ Name = 'ggml/LICENSE' }) } |
+        ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $fixtureRoot 'packaging/accuracy-runtime-manifest.json')
+    New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'tools/Freehand.Native') -Force | Out-Null
+    @'
+param([string]$OutputDirectory, [switch]$VerifyOnly)
+New-Item -ItemType Directory -Path (Join-Path $OutputDirectory 'licenses/ggml') -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $OutputDirectory 'transcribe.dll') -Value 'fixture runtime'
+Set-Content -LiteralPath (Join-Path $OutputDirectory 'licenses/ggml/LICENSE') -Value 'fixture runtime license'
+'@ | Set-Content -LiteralPath (Join-Path $fixtureRoot 'tools/Freehand.Native/prepare.ps1')
+    $env:FREEHAND_TEST_PUBLISH_GGUF = $null
     $script:installer = Join-Path $TestDrive 'FreehandSetup.exe'
     Set-Content -LiteralPath $installer -Value 'fixture installer'
     ((Get-FileHash $installer).Hash + '  FreehandSetup.exe') | Set-Content -LiteralPath ($installer + '.sha256')
@@ -64,6 +76,7 @@ AfterEach {
     $env:FREEHAND_TEST_FAIL_COMMAND = $null
     $env:FREEHAND_TEST_SETUP_EXIT = $null
     $env:FREEHAND_TEST_RUNNING_PATH = $null
+    $env:FREEHAND_TEST_PUBLISH_GGUF = $null
 }
 
 Describe 'Version and SDK selection' {
@@ -412,6 +425,8 @@ Describe 'Release packaging' {
         $output = Join-Path $fixtureRoot 'artifacts/release/Freehand-1.2.3-win-x64-Setup.exe'
         $expected = ((Get-Content -LiteralPath ($output + '.sha256') -Raw).Trim() -split '\s+')[0]
         (Get-FileHash -LiteralPath $output).Hash.ToLowerInvariant() | Should-Be $expected
+        Get-Content -LiteralPath (Join-Path $fixtureRoot 'artifacts/publish/transcribe.dll') | Should-Be 'fixture runtime'
+        Get-Content -LiteralPath (Join-Path $fixtureRoot 'artifacts/publish/licenses/transcribe/ggml/LICENSE') | Should-Be 'fixture runtime license'
         if ($Mode -eq 'download') { Should-NotInvoke Start-Process }
         else { Should-Invoke Start-Process -Exactly -Times 1 }
     }
@@ -440,6 +455,12 @@ Describe 'Release packaging' {
         [IO.File]::WriteAllBytes($archive, [Text.Encoding]::UTF8.GetBytes('fixture archive'))
         Mock tar { $global:LASTEXITCODE = 1 }
         { & (Join-Path $scripts 'build-release.ps1') -Dotnet $sdk } | Should-Throw '*Model archive extraction failed*'
+    }
+
+    It 'refuses to put the GPU model in the installer' {
+        Mock git { $global:LASTEXITCODE = 0; 'abc1234' }
+        $env:FREEHAND_TEST_PUBLISH_GGUF = '1'
+        { & (Join-Path $scripts 'build-release.ps1') -Dotnet $sdk -ModelSource $model } | Should-Throw '*GPU model must not ship*'
     }
 
     It 'rejects damaged models before publishing binaries' {

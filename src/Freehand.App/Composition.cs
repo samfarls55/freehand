@@ -23,6 +23,9 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     private bool _residentPrepared;
     private string? _preparationError;
     private readonly HttpClient _updateHttp = new() { Timeout = TimeSpan.FromMinutes(15) };
+    // The GPU model is over a gigabyte; the download is bounded by cancellation, not a timeout.
+    private readonly HttpClient _modelHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private bool _gpuInstallPending;
     private bool _installingUpdate;
     /// <summary>Update checks are available only in the normal installed copy.</summary>
     public UpdateService? Updates { get; }
@@ -50,7 +53,10 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     /// <summary>Dictation orchestration.</summary>
     public DictationEngine? Engine { get; }
     private readonly ServedSpeech? _served;
-    private readonly ModelResolver? _gpuModels;
+    private ModelResolver? _gpuModels;
+    private readonly IWorkerLauncher? _launcher;
+    /// <summary>The GPU model download Settings offers on a discrete GPU while the model is absent.</summary>
+    internal GpuModelDownloads? GpuDownloads { get; }
     /// <summary>The served model's app-owned speech worker.</summary>
     public SpeechWorkerClient? Speech => _served?.Active as SpeechWorkerClient;
     /// <summary>The CPU model's resolution and verification, including a custom model folder.</summary>
@@ -88,19 +94,17 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
         {
             if (Environment.GetCommandLineArgs().Contains("--desktop-delivery-benchmark", StringComparer.Ordinal))
                 launcher = BenchmarkWorkers = new BenchmarkWorkerLauncher(launcher);
-            void ReportFailure(Guid request, string reason) => Logs.Write(request, "worker-" + reason);
-            // The GPU model is placed in the data profile, never the installer. When it is there, the
-            // worker tries it first: the load verifies its files and checks for a discrete Vulkan GPU.
-            SpeechWorkerClient? gpu = null;
-            if (Directory.Exists(ServedSpeech.InstalledGpuDirectory))
-            {
-                _gpuModels = new ModelResolver(ServedSpeech.InstalledGpuDirectory, cacheDirectory: Path.Combine(AppDataPaths.DirectoryPath, "verification"),
-                    manifest: ModelResolver.GpuModel);
-                gpu = new SpeechWorkerClient(launcher, _gpuModels, new WorkerOptions { Model = ModelResolver.GpuModel, PrepareWhileActive = true },
-                    reportFailure: ReportFailure);
-                gpu.SetIdleTimeout(Timeout.InfiniteTimeSpan);
-            }
-            _served = new ServedSpeech(new SpeechWorkerClient(launcher, Models, reportFailure: ReportFailure), gpu,
+            _launcher = launcher;
+            // The GPU model is downloaded into the data profile, never shipped in the installer. When it
+            // is there, the worker tries it first: the load verifies its files and checks for a discrete
+            // Vulkan GPU.
+            var download = new ModelDownload(ModelResolver.GpuModel, Path.Combine(AppDataPaths.DirectoryPath, "models"),
+                Path.Combine(AppDataPaths.DirectoryPath, "verification"), _modelHttp);
+            _served = new ServedSpeech(new SpeechWorkerClient(launcher, Models, reportFailure: ReportWorkerFailure),
+                download.IsInstalled ? CreateGpuSpeech() : null, reason => Logs.Write(Guid.Empty, reason));
+            GpuDownloads = new GpuModelDownloads(download,
+                download.IsInstalled ? Task.FromResult(false) : Task.Run(PlatformFactory.HasDiscreteGpu),
+                () => { _gpuInstallPending = true; QueuePreferences(); return Task.CompletedTask; },
                 reason => Logs.Write(Guid.Empty, reason));
             _served.SetIdleTimeout(TimeSpan.FromMinutes(_applied.IdleModelMinutes));
             _preparingSpeech = _served.UsesGpu;
@@ -129,6 +133,16 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
         if (desktop is not null) desktop.ReadinessInvalidated += OnReadinessInvalidated;
         _verification = VerifyModelAsync();
     }
+    private void ReportWorkerFailure(Guid request, string reason) => Logs.Write(request, "worker-" + reason);
+    private SpeechWorkerClient CreateGpuSpeech()
+    {
+        _gpuModels = new ModelResolver(ServedSpeech.InstalledGpuDirectory, cacheDirectory: Path.Combine(AppDataPaths.DirectoryPath, "verification"),
+            manifest: ModelResolver.GpuModel);
+        var gpu = new SpeechWorkerClient(_launcher!, _gpuModels, new WorkerOptions { Model = ModelResolver.GpuModel, PrepareWhileActive = true },
+            reportFailure: ReportWorkerFailure);
+        gpu.SetIdleTimeout(Timeout.InfiniteTimeSpan);
+        return gpu;
+    }
     /// <summary>Builds composition; Start loads the GPU model, when it is served, before arming dictation.</summary>
     public static Composition Create(IDesktopIntegration? desktop = null) => new(desktop);
 
@@ -150,7 +164,7 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
         }
         finally
         {
-            if (_pendingPreferences || _refreshPending) QueuePreferences();
+            if (PreferencesPending) QueuePreferences();
             Changed?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -274,8 +288,9 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
     private void OnEngineChanged(object? sender, EventArgs e)
     {
         Changed?.Invoke(this, EventArgs.Empty);
-        if (CanApplyPreferences && (_pendingPreferences || _refreshPending)) QueuePreferences();
+        if (CanApplyPreferences && PreferencesPending) QueuePreferences();
     }
+    private bool PreferencesPending => _pendingPreferences || _refreshPending || _gpuInstallPending;
     private bool CanApplyPreferences => Engine is null || Engine.State is DictationState.Idle or DictationState.AwaitingRetry;
     private void OnSettingsChanged(object? sender, EventArgs e) { _pendingPreferences = true; if (CanApplyPreferences) QueuePreferences(); }
     private void OnReadinessInvalidated(object? sender, EventArgs e) { _refreshPending = true; Logs.Write(Guid.Empty, "readiness-invalidated"); if (CanApplyPreferences) QueuePreferences(); }
@@ -331,6 +346,12 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
                 Models.Select(requested.ModelDirectory);
                 await Models.VerifyAsync(_lifetime.Token).ConfigureAwait(false);
             }
+            if (_gpuInstallPending)
+            {
+                // A verified download is served from the next dictation; the readiness step below loads it.
+                _gpuInstallPending = false;
+                await _served!.InstallAsync(CreateGpuSpeech(), CancellationToken.None).ConfigureAwait(false);
+            }
             _served!.SetIdleTimeout(TimeSpan.FromMinutes(requested.IdleModelMinutes));
             Desktop?.SetLoginStartup(requested.StartAtLogin);
             _applied = requested; _pendingPreferences = false;
@@ -361,13 +382,14 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
         Settings.Changed -= OnSettingsChanged;
         if (Updates is not null) { Updates.Changed -= OnUpdatesChanged; await Updates.DisposeAsync().ConfigureAwait(false); }
         _updateHttp.Dispose();
+        GpuDownloads?.Cancel();
         if (Desktop is not null) Desktop.ReadinessInvalidated -= OnReadinessInvalidated;
         await preferences.ConfigureAwait(false);
         await _readinessTask.ConfigureAwait(false);
         await _verification.ConfigureAwait(false);
         if (Engine is not null) { Engine.Changed -= OnEngineChanged; await Task.Run(async () => await Engine.DisposeAsync().ConfigureAwait(false), CancellationToken.None).ConfigureAwait(false); }
         BenchmarkWorkers?.Dispose();
-        Models.Dispose(); _gpuModels?.Dispose(); _preferencesGate.Dispose();
+        Models.Dispose(); _gpuModels?.Dispose(); _preferencesGate.Dispose(); _modelHttp.Dispose();
         await Logs.DisposeAsync().ConfigureAwait(false);
         _lifetime.Dispose();
     }

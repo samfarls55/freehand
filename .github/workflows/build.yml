@@ -48,6 +48,16 @@ jobs:
         run: |
           New-Item -Path ${{ runner.temp }}\scanner -ItemType Directory
           dotnet tool update dotnet-sonarscanner --tool-path ${{ runner.temp }}\scanner
+      # The installer ships the GPU speech runtime. Building transcribe.dll takes minutes, so reuse it.
+      - name: Cache the GPU speech runtime
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            artifacts/native-cache
+            !artifacts/native-cache/*/_build
+            !artifacts/native-cache/*/_downloads
+          key: ${{ runner.os }}-native-${{ hashFiles('tools/Freehand.Native/**', 'packaging/accuracy-runtime-manifest.json') }}
+
       - name: Build and analyze
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -61,7 +71,7 @@ jobs:
             '/d:sonar.cs.vscoveragexml.reportsPaths=artifacts/coverage/dotnet*.xml'
             '/d:sonar.coverageReportPaths=artifacts/coverage/scripts.xml'
             '/d:sonar.test.inclusions=tests/**'
-            '/d:sonar.coverage.exclusions=tools/**,scripts/dev-accuracy.ps1,scripts/evaluate-dictation.ps1,scripts/benchmark.ps1,scripts/record-test-set.ps1,scripts/prepare-dictation-fixtures.py,src/Freehand.Speech/GgmlTranscriber.cs,src/Freehand.Speech/SpeechPresenceDetector.cs,src/Freehand.App/DesktopDeliveryBenchmark.cs,src/Freehand.App/EngineeringChecks.cs,src/Freehand.Platform.Windows/WindowsGpuMemoryReader.cs,src/Freehand.Platform.Windows/WindowsDeliveryProbe.cs'
+            '/d:sonar.coverage.exclusions=tools/**,scripts/dev-accuracy.ps1,scripts/evaluate-dictation.ps1,scripts/benchmark.ps1,scripts/record-test-set.ps1,scripts/prepare-dictation-fixtures.py,src/Freehand.Speech/GgmlTranscriber.cs,src/Freehand.Speech/SpeechPresenceDetector.cs,src/Freehand.App/DesktopDeliveryBenchmark.cs,src/Freehand.App/EngineeringChecks.cs,src/Freehand.Platform.Windows/WindowsGpuMemoryReader.cs,src/Freehand.Platform.Windows/VulkanDiscreteGpuProbe.cs,src/Freehand.Platform.Windows/WindowsDeliveryProbe.cs'
             '/d:sonar.issue.ignore.multicriteria=cliScore,cliFixtures,exactBoundary'
             '/d:sonar.issue.ignore.multicriteria.cliScore.ruleKey=pythonsecurity:S8707'
             '/d:sonar.issue.ignore.multicriteria.cliScore.resourceKey=tools/Freehand.Evaluation/score_reports.py'

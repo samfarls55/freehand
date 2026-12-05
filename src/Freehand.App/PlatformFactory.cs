@@ -87,6 +87,8 @@ internal static class PlatformFactory
     public static ITextDeliveryProbe? CreateDeliveryProbe() => Create<ITextDeliveryProbe>("WindowsDeliveryProbe", []);
     public static IProcessMemoryReader? CreateProcessMemoryReader() => Create<IProcessMemoryReader>("WindowsProcessMemoryReader", []);
     public static IGpuMemoryReader? CreateGpuMemoryReader() => Create<IGpuMemoryReader>("WindowsGpuMemoryReader", []);
+    /// <summary>Whether a discrete GPU is present. Always false off Windows.</summary>
+    public static bool HasDiscreteGpu() => Create<IDiscreteGpuProbe>("VulkanDiscreteGpuProbe", [])?.IsPresent() == true;
 
     [UnconditionalSuppressMessage(
         "Trimming",

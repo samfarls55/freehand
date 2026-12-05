@@ -72,6 +72,18 @@ internal sealed class ServedSpeech : ISpeechSession
         return arm();
     }
 
+    /// <summary>
+    /// Takes a GPU model installed while the app runs. Call while dictation is idle, then
+    /// <see cref="ServeAsync"/> to load it. The CPU model's worker stops to release its memory.
+    /// </summary>
+    internal async Task InstallAsync(ISpeechSession gpu, CancellationToken cancellationToken)
+    {
+        _gpu = gpu;
+        gpu.Changed += OnChanged;
+        await _cpu.ResetAsync(cancellationToken).ConfigureAwait(false);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
     private void OnChanged(object? sender, EventArgs e) => Changed?.Invoke(this, EventArgs.Empty);
 
     /// <inheritdoc />

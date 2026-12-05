@@ -54,6 +54,29 @@ public sealed class ServedSpeechTests
         Assert.Equal(["Cpu words "], injector.Injected);
     }
 
+    [Fact]
+    public async Task A_downloaded_GPU_model_serves_the_next_dictation_and_releases_the_CPU_model()
+    {
+        var cpu = new ScriptedSession("cpu words");
+        await using var served = new ServedSpeech(cpu, gpu: null, _ => { });
+        var hotkey = new FakeHotkeySource();
+        var injector = new RecordingTextInjector();
+        await using var engine = Engine(served, hotkey, injector);
+        Assert.True(await served.ServeAsync(engine.Start, CancellationToken.None));
+        cpu.Loaded.SetResult(true);
+        await DictateAsync(engine, hotkey);
+
+        var gpu = new ScriptedSession("gpu words");
+        await served.InstallAsync(gpu, CancellationToken.None);
+        gpu.Loaded.SetResult(true);
+        Assert.True(await served.ServeAsync(engine.Start, CancellationToken.None));
+        await DictateAsync(engine, hotkey);
+
+        Assert.Equal(["Cpu words ", "Gpu words "], injector.Injected);
+        Assert.Equal(1, cpu.Resets);
+        Assert.Equal(ModelResolver.GpuModel, served.Model);
+    }
+
     public static TheoryData<string, Exception?> GpuFailures => new()
     {
         { "speech-gpu-fallback-ModelUnverified", null },
@@ -138,6 +161,7 @@ public sealed class ServedSpeechTests
         internal int Transcriptions { get; private set; }
         internal TimeSpan? IdleTimeout { get; private set; }
         internal bool Disposed { get; private set; }
+        internal int Resets { get; private set; }
         public ModelState State => IsReady ? ModelState.Ready : ModelState.Unloaded;
         public bool IsReady { get; private set; }
         public event EventHandler? Changed { add { } remove { } }
@@ -150,7 +174,7 @@ public sealed class ServedSpeechTests
             Transcriptions++;
             return ValueTask.FromResult(text);
         }
-        public ValueTask ResetAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        public ValueTask ResetAsync(CancellationToken cancellationToken) { Resets++; IsReady = false; return ValueTask.CompletedTask; }
         public void SetIdleTimeout(TimeSpan timeout) => IdleTimeout = timeout;
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
     }

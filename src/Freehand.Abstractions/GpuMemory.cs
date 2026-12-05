@@ -23,3 +23,10 @@ public interface IGpuMemoryReader : IDisposable
     /// <summary>Reads the named processes, with telemetry failure represented explicitly.</summary>
     GpuMemorySnapshot Read(IReadOnlyList<int> processIds);
 }
+
+/// <summary>Finds a discrete GPU without loading the speech runtime.</summary>
+public interface IDiscreteGpuProbe
+{
+    /// <summary>Whether a discrete GPU the GPU speech model can use is present.</summary>
+    bool IsPresent();
+}
