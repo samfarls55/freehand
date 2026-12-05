@@ -17,6 +17,7 @@ param(
     [string]$Dotnet,
     [switch]$IncludeText,
     [switch]$Full,
+    [switch]$AccuracyOnly,
     [string]$Compare
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -115,6 +116,7 @@ if ($Dictionary) { $arguments += @('--dictionary', (Resolve-Path -LiteralPath $D
 if ($TestSet) { $arguments += @('--test-set', (Resolve-Path -LiteralPath $TestSet).Path) }
 if ($IncludeText) { $arguments += '--include-text' }
 if ($Full) { $arguments += '--full' }
+if ($AccuracyOnly) { $arguments += '--accuracy-only' }
 if ($Compare) { $arguments += @('--compare', (Resolve-Path -LiteralPath $Compare).Path) }
 # The app build is framework-dependent. Its worker runs on the same .NET as the SDK.
 $env:DOTNET_ROOT = Split-Path -Parent $dotnetPath

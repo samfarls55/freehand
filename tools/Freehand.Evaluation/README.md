@@ -95,6 +95,20 @@ Tools, then verified each run; `-RuntimeSource` names an existing cache) and the
 `GGML_VK_*` settings as the GPU accuracy profile. Without a discrete Vulkan GPU the run stops
 with that message before any clip is replayed. It never runs on the CPU.
 
+For setting sweeps on the tuning split, `-AccuracyOnly` skips the replay at recording speed,
+so no latency class is gated. Confirm the chosen settings with one full run before freezing them.
+
+To test whether a candidate beats a baseline on the same clips, run a paired clip bootstrap of
+final-text errors on their two reports:
+
+```powershell
+dotnet tools/Freehand.Evaluation/bin/Release/net10.0/Freehand.Evaluation.dll bootstrap BASELINE.json CANDIDATE.json --seed 20261030 --resamples 10000
+```
+
+It prints the errors removed per reference word, its 95% interval (2.5th and 97.5th
+percentiles by nearest rank), whether the interval excludes zero, and the seed and resample count.
+Silence clips are left out. Reports that score different clips are refused.
+
 `-MaxSegmentSeconds` (1-60) overrides the manifest's segment length. `-Dictionary` applies a
 dictionary file's terms as bias and its corrections, as the app does; without it the run has no
 dictionary. The report records the candidate, its segment length and the dictionary file's

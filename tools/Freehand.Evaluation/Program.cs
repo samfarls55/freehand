@@ -41,6 +41,7 @@ internal static partial class Program
             return await SpeechWorker.RunAsync(args[1], args[2], parentId, portable ? observedTicks : expectedTicks).ConfigureAwait(false);
         }
         if (args is ["benchmark", ..]) return await Benchmark.MainAsync(args[1..]).ConfigureAwait(false);
+        if (args is ["bootstrap", ..]) return PairedBootstrap.Run(args[1..]);
         if (args is ["--selftest"])
         {
             var peak = new MemoryPeak();
@@ -419,6 +420,7 @@ internal sealed record Report(DateTimeOffset At, string Executable, string Execu
 }
 [JsonSerializable(typeof(Report))]
 [JsonSerializable(typeof(BenchmarkReport))]
+[JsonSerializable(typeof(BootstrapResult))]
 [JsonSourceGenerationOptions(WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 internal sealed partial class EvaluationJsonContext : JsonSerializerContext;
 

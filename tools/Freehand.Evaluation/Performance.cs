@@ -64,7 +64,8 @@ internal static class Performance
         var spoken = clips.Where(item => !string.IsNullOrWhiteSpace(item.Clip.Reference)).ToArray();
         var shortest = spoken.Where(item => item.Seconds <= Classes[0].Seconds).OrderByDescending(item => item.Seconds)
             .Take(DefaultShortClips).Select(item => item.Clip.Id).ToHashSet(StringComparer.Ordinal);
-        var selected = options.FullLatency ? spoken : spoken.Where(item => item.Seconds > Classes[0].Seconds || shortest.Contains(item.Clip.Id));
+        var selected = options.AccuracyOnly ? []
+            : options.FullLatency ? spoken : spoken.Where(item => item.Seconds > Classes[0].Seconds || shortest.Contains(item.Clip.Id));
         var trials = new List<LatencyTrial>();
         foreach (var (clip, seconds) in selected)
         {
@@ -157,7 +158,7 @@ internal sealed class ProcessMemoryProbe(Func<int?> worker, IGpuMemoryReader? gp
 internal sealed record LatencyTrial(string Id, string Class, double AudioSeconds, double? ReleaseToDeliveryMilliseconds, string? Failure);
 internal sealed record LatencyClass(string Class, double? LimitMilliseconds, int Trials, double? P50Milliseconds, double? P95Milliseconds,
     double? MaxMilliseconds, double DeliveryReserveMilliseconds, double? GatedP95Milliseconds, bool? Passed);
-internal sealed record PerformancePhase(string ReplayMode, bool Full, Reserves Reserves, LatencyClass[] Latency, MemoryPhase Memory, LatencyTrial[] Trials);
+internal sealed record PerformancePhase(string ReplayMode, bool Full, bool AccuracyOnly, Reserves Reserves, LatencyClass[] Latency, MemoryPhase Memory, LatencyTrial[] Trials);
 
 /// <param name="MeasuredPeakBytes">The highest simultaneous sum of speech worker working sets and shared GPU memory.</param>
 /// <param name="GatedPeakBytes">Measured peak plus the interface allowance. Absent when a GPU model ran without complete GPU telemetry.</param>
