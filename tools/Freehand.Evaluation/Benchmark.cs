@@ -1,0 +1,300 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Freehand.Abstractions;
+using Freehand.Core;
+using Freehand.Speech;
+
+namespace Freehand.Evaluation;
+
+/// <summary>Which recorder manifest the benchmark replays.</summary>
+internal enum Split { Tuning, HeldOut, All }
+
+internal sealed record BenchmarkOptions(string TestSet, string Output)
+{
+    public Split Split { get; init; } = Split.Tuning;
+    public bool IncludeText { get; init; }
+    public TimeSpan CompletionTimeout { get; init; } = TimeSpan.FromSeconds(180);
+    public SpeechBuild? Speech { get; init; }
+}
+
+internal sealed record BenchmarkOutcome(int ExitCode, string ReportPath);
+
+/// <summary>Scores reference and actual text pairs with a content-preserving metric.</summary>
+internal interface IContentScorer
+{
+    Task<ContentScores> ScoreAsync(string label, IReadOnlyList<(string Reference, string Actual)> pairs, CancellationToken cancellationToken);
+}
+
+internal sealed record ContentScores(string Metric, JsonElement? Provenance, WordScore[] Scores);
+
+/// <summary>
+/// The headless benchmark. It replays the own-voice test set through the real dictation engine with
+/// replayed capture, a scripted key and counted delivery, so nothing reaches the desktop. Each phase
+/// adds its section and gates to the report.
+/// </summary>
+internal static class Benchmark
+{
+    internal const double AccuracyTarget = 0.995;
+    internal static string DefaultTestSet => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Freehand", "test-set");
+
+    internal static async Task<int> MainAsync(string[] args)
+    {
+        string? app = null, model = null, python = null, output = null;
+        var testSet = DefaultTestSet;
+        var split = Split.Tuning;
+        var includeText = false;
+        var timeoutSeconds = 180;
+        for (var index = 0; index < args.Length; index++)
+        {
+            switch (args[index])
+            {
+                case "--app": app = Path.GetFullPath(args[++index]); break;
+                case "--model": model = Path.GetFullPath(args[++index]); break;
+                case "--python": python = args[++index]; break;
+                case "--output": output = Path.GetFullPath(args[++index]); break;
+                case "--test-set": testSet = Path.GetFullPath(args[++index]); break;
+                case "--split": split = ParseSplit(args[++index]); break;
+                case "--include-text": includeText = true; break;
+                case "--completion-timeout-seconds": timeoutSeconds = int.Parse(args[++index], CultureInfo.InvariantCulture); break;
+                default: throw new ArgumentException("Unknown benchmark option: " + args[index]);
+            }
+        }
+        if (app is null || model is null || python is null || output is null)
+        {
+            Console.Error.WriteLine("Usage: Freehand.Evaluation benchmark --app APP --model MODEL --python PYTHON --output DIR [--test-set DIR] [--split tuning|held-out|all] [--include-text] [--completion-timeout-seconds N]");
+            return 2;
+        }
+        if (timeoutSeconds is < 1 or > 300) throw new ArgumentException("Completion timeout must be 1-300 seconds.");
+        if (!File.Exists(app)) throw new FileNotFoundException("Worker executable missing", app);
+        var run = Path.Combine(output, DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + SplitName(split));
+        Directory.CreateDirectory(run);
+        using var models = new ModelResolver(model, cacheDirectory: Path.Combine(run, "verification"));
+        var launcher = new ExecutableLauncher(app, Path.Combine(run, "worker-profile"), portableWorker: false);
+        await using var speech = new SpeechWorkerClient(launcher, models, new WorkerOptions { PrepareWhileActive = ModelResolver.UsesAcceleratedModel });
+        speech.SetIdleTimeout(Timeout.InfiniteTimeSpan);
+        var scorer = new FrozenScorer(python, Path.Combine(AppContext.BaseDirectory, "score_reports.py"), run, includeText);
+        var options = new BenchmarkOptions(testSet, run)
+        {
+            Split = split, IncludeText = includeText, CompletionTimeout = TimeSpan.FromSeconds(timeoutSeconds),
+            Speech = new SpeechBuild(app, Sha256(app), model),
+        };
+        return (await RunAsync(options, speech, scorer, Console.Out).ConfigureAwait(false)).ExitCode;
+    }
+
+    internal static async Task<BenchmarkOutcome> RunAsync(BenchmarkOptions options, ISpeechSession speech, IContentScorer scorer,
+        TextWriter console, CancellationToken cancellationToken = default)
+    {
+        string[] names = options.Split switch
+        {
+            Split.Tuning => ["manifest.json"],
+            Split.HeldOut => ["manifest-heldout.json"],
+            _ => ["manifest.json", "manifest-heldout.json"],
+        };
+        var manifests = names.Select(name => Path.Combine(options.TestSet, name)).ToArray();
+        var clips = manifests.SelectMany(path =>
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            return Program.ReadManifest(document.RootElement, options.TestSet);
+        }).ToArray();
+        Directory.CreateDirectory(options.Output);
+
+        var loadStarted = Stopwatch.GetTimestamp();
+        if (!await speech.LoadAsync(cancellationToken).ConfigureAwait(false)) throw new IOException("The speech model did not load.");
+        var initialLoadMilliseconds = Stopwatch.GetElapsedTime(loadStarted).TotalMilliseconds;
+
+        var failures = new List<string>();
+        var accuracy = await AccuracyAsync(clips, speech, scorer, options, failures, cancellationToken).ConfigureAwait(false);
+        Gate[] gates = [new("accuracy", ">=", AccuracyTarget, accuracy.Overall.Final.Accuracy, accuracy.Overall.Passed)];
+        var passed = failures.Count == 0 && gates.All(gate => gate.Passed);
+        var report = new BenchmarkReport(DateTimeOffset.UtcNow, SplitName(options.Split), options.TestSet,
+            manifests.Select(path => new ManifestFile(path, Sha256(path))).ToArray(), options.Speech, initialLoadMilliseconds,
+            accuracy, gates, failures.ToArray(), passed);
+        var reportPath = Path.Combine(options.Output, "report.json");
+        await File.WriteAllTextAsync(reportPath, JsonSerializer.Serialize(report, EvaluationJsonContext.Default.BenchmarkReport), cancellationToken).ConfigureAwait(false);
+        await console.WriteAsync(Table(report).AppendLine("Report: " + reportPath).ToString()).ConfigureAwait(false);
+        return new BenchmarkOutcome(passed ? 0 : 1, reportPath);
+    }
+
+    private static async Task<AccuracyPhase> AccuracyAsync(Clip[] clips, ISpeechSession speech, IContentScorer scorer,
+        BenchmarkOptions options, List<string> failures, CancellationToken cancellationToken)
+    {
+        var replays = new List<(Clip Clip, double AudioSeconds, Replay Replay)>();
+        foreach (var clip in clips)
+        {
+            var samples = Program.ReadWave(clip.AudioPath);
+            var replay = await ReplayAsync(samples, speech, realtime: false, options.CompletionTimeout).ConfigureAwait(false);
+            if (replay.Failure is not null) failures.Add(clip.Id + ": " + replay.Failure);
+            if (IsSilence(clip) && replay.Final.Length > 0) failures.Add(clip.Id + ": silence produced text");
+            replays.Add((clip, samples.Length / 16000d, replay));
+        }
+        var spoken = replays.Where(item => !IsSilence(item.Clip)).ToArray();
+        var raw = await scorer.ScoreAsync("raw", spoken.Select(item => (item.Clip.Reference, item.Replay.Raw)).ToArray(), cancellationToken).ConfigureAwait(false);
+        var final = await scorer.ScoreAsync("final", spoken.Select(item => (Wanted(item.Clip), item.Replay.Final)).ToArray(), cancellationToken).ConfigureAwait(false);
+        var scored = spoken.Select((item, index) => (item.Clip, Final: final.Scores[index], Raw: raw.Scores[index])).ToArray();
+        var categories = scored.GroupBy(item => Category(item.Clip), StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal)
+            .Select(group => Summarize(group.Key, group.Select(item => (item.Final, item.Raw)).ToArray())).ToArray();
+        var scoresById = scored.ToDictionary(item => item.Clip.Id, item => item);
+        var results = replays.Select(item =>
+        {
+            scoresById.TryGetValue(item.Clip.Id, out var score);
+            var silence = IsSilence(item.Clip);
+            return new ClipAccuracy(item.Clip.Id, Category(item.Clip), item.AudioSeconds, silence ? null : score.Final, silence ? null : score.Raw,
+                item.Replay.Deliveries, item.Replay.CompleteMilliseconds, item.Replay.Failure)
+            {
+                Reference = options.IncludeText ? item.Clip.Reference : null,
+                WantedText = options.IncludeText ? Wanted(item.Clip) : null,
+                RawText = options.IncludeText ? item.Replay.Raw : null,
+                FinalText = options.IncludeText ? item.Replay.Final : null,
+            };
+        }).ToArray();
+        return new AccuracyPhase(final.Metric, final.Provenance, "accelerated accuracy replay",
+            Summarize("overall", scored.Select(item => (item.Final, item.Raw)).ToArray()), categories, results);
+    }
+
+    internal sealed record Replay(string Raw, string Final, int Deliveries, double? CompleteMilliseconds, string? Failure);
+
+    /// <summary>Replays one recording through a fresh engine: scripted key press, replayed capture, key release, counted delivery.</summary>
+    internal static async Task<Replay> ReplayAsync(float[] samples, ISpeechSession speech, bool realtime, TimeSpan timeout)
+    {
+        var observed = new ObservedTranscriber(speech);
+        var key = new ScriptedKey();
+        var capture = new ReplayCapture(samples, realtime);
+        var injector = new CountingInjector();
+        var completed = new TaskCompletionSource<DictationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var engine = new DictationEngine(capture, key, observed, injector, () => [],
+            options: new DictationOptions { MaxSegmentSeconds = ModelResolver.PreferredMaxSegmentSeconds });
+        engine.Completed += (_, result) => completed.TrySetResult(result);
+        key.Press();
+        await capture.Ready.Task.WaitAsync(TimeSpan.FromMinutes(11)).ConfigureAwait(false);
+        key.Release();
+        var (result, failure) = await Program.WaitForCompletionAsync(engine, completed.Task, timeout).ConfigureAwait(false);
+        if (failure is null && result is not null && injector.Count != 1) failure = "wrong delivery count";
+        return new Replay(string.Join(' ', observed.Pieces), result?.Text ?? string.Empty, injector.Count,
+            result?.ProcessingTime.TotalMilliseconds, failure);
+    }
+
+    private static CategoryAccuracy Summarize(string category, (WordScore Final, WordScore Raw)[] scores)
+    {
+        var final = Program.Aggregate(scores.Select(score => score.Final));
+        return new CategoryAccuracy(category, scores.Length, final, Program.Aggregate(scores.Select(score => score.Raw)),
+            final.Accuracy >= AccuracyTarget);
+    }
+
+    private static bool IsSilence(Clip clip) => string.IsNullOrWhiteSpace(clip.Reference);
+    private static string Wanted(Clip clip) => clip.CleanedReference ?? clip.Reference;
+    private static string Category(Clip clip) => clip.Category ?? "uncategorized";
+
+    private static Split ParseSplit(string value) => value switch
+    {
+        "tuning" => Split.Tuning,
+        "held-out" => Split.HeldOut,
+        "all" => Split.All,
+        _ => throw new ArgumentException("Split must be tuning, held-out or all."),
+    };
+
+    private static string SplitName(Split split) => split switch { Split.Tuning => "tuning", Split.HeldOut => "held-out", _ => "all" };
+
+    private static string Sha256(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    private static StringBuilder Table(BenchmarkReport report)
+    {
+        var table = new StringBuilder();
+        var accuracy = report.Accuracy;
+        table.AppendLine(CultureInfo.InvariantCulture, $"Accuracy, {report.Split} split, {accuracy.Clips.Length} clips, {accuracy.Metric}");
+        table.AppendLine(CultureInfo.InvariantCulture, $"{"category",-16} {"clips",5} {"words",6} {"final",8} {"raw",8}  target {AccuracyTarget:P1}");
+        foreach (var row in accuracy.Categories.Append(accuracy.Overall))
+            table.AppendLine(CultureInfo.InvariantCulture,
+                $"{row.Category,-16} {row.Clips,5} {row.Final.ReferenceWords,6} {Percent(row.Final.Accuracy),8} {Percent(row.Raw.Accuracy),8}  {(row.Passed ? "pass" : "FAIL")}");
+        var silence = accuracy.Clips.Where(clip => clip.Final is null).ToArray();
+        table.AppendLine(CultureInfo.InvariantCulture,
+            $"silence          {silence.Length,5} clips, {silence.Count(clip => clip.Deliveries > 0)} produced text");
+        foreach (var gate in report.Gates)
+            table.AppendLine(CultureInfo.InvariantCulture, $"Gate {gate.Name} {gate.Rule} {gate.Limit}: {(gate.Passed ? "pass" : "FAIL")}");
+        foreach (var failure in report.Failures) table.AppendLine("Failure: " + failure);
+        table.AppendLine(report.Passed ? "Benchmark passed." : "Benchmark failed.");
+        return table;
+    }
+
+    private static string Percent(double? value) => value is null ? "n/a" : value.Value.ToString("P2", CultureInfo.InvariantCulture);
+}
+
+/// <summary>
+/// Runs the repository's frozen Python scorer, <c>score_reports.py</c>, on text pairs. Its input holds
+/// transcript text, so it is deleted after scoring unless text was requested.
+/// </summary>
+internal sealed class FrozenScorer(string python, string script, string directory, bool keepText) : IContentScorer
+{
+    public async Task<ContentScores> ScoreAsync(string label, IReadOnlyList<(string Reference, string Actual)> pairs, CancellationToken cancellationToken)
+    {
+        var input = Path.Combine(directory, "scorer-" + label + "-input.json");
+        var output = Path.Combine(directory, "scorer-" + label + ".json");
+        try
+        {
+            await using (var stream = File.Create(input))
+            await using (var writer = new Utf8JsonWriter(stream))
+            {
+                writer.WriteStartObject();
+                writer.WriteStartArray("Trials");
+                for (var index = 0; index < pairs.Count; index++)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("Id", index.ToString(CultureInfo.InvariantCulture));
+                    writer.WriteString("Reference", pairs[index].Reference);
+                    writer.WriteString("Text", pairs[index].Actual);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+            var start = new ProcessStartInfo(python)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            foreach (var argument in new[] { script, input, "--output", output }) start.ArgumentList.Add(argument);
+            using var process = Process.Start(start) ?? throw new IOException("The scorer did not start.");
+            var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            await stdout.ConfigureAwait(false);
+            if (process.ExitCode != 0) throw new IOException("The frozen scorer failed: " + await stderr.ConfigureAwait(false));
+        }
+        finally
+        {
+            if (!keepText) File.Delete(input);
+        }
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(output, cancellationToken).ConfigureAwait(false));
+        var provenance = document.RootElement.GetProperty("provenance");
+        var scores = document.RootElement.GetProperty("reports")[0].GetProperty("trials").EnumerateArray().Select(trial =>
+        {
+            var normalized = trial.GetProperty("normalized");
+            return new WordScore(normalized.GetProperty("referenceWords").GetInt32(), normalized.GetProperty("substitutions").GetInt32(),
+                normalized.GetProperty("deletions").GetInt32(), normalized.GetProperty("insertions").GetInt32());
+        }).ToArray();
+        if (scores.Length != pairs.Count) throw new InvalidDataException("The frozen scorer returned a different number of scores.");
+        return new ContentScores(provenance.GetProperty("metric").GetString()!, provenance.Clone(), scores);
+    }
+}
+
+internal sealed record SpeechBuild(string Executable, string ExecutableSha256, string ModelDirectory);
+internal sealed record ManifestFile(string Path, string Sha256);
+internal sealed record Gate(string Name, string Rule, double Limit, double? Measured, bool Passed);
+internal sealed record CategoryAccuracy(string Category, int Clips, WordScore Final, WordScore Raw, bool Passed);
+internal sealed record ClipAccuracy(string Id, string Category, double AudioSeconds, WordScore? Final, WordScore? Raw,
+    int Deliveries, double? CompleteMilliseconds, string? Failure)
+{
+    public string? Reference { get; init; }
+    public string? WantedText { get; init; }
+    public string? RawText { get; init; }
+    public string? FinalText { get; init; }
+}
+internal sealed record AccuracyPhase(string Metric, JsonElement? ScorerProvenance, string ReplayMode, CategoryAccuracy Overall,
+    CategoryAccuracy[] Categories, ClipAccuracy[] Clips);
+internal sealed record BenchmarkReport(DateTimeOffset At, string Split, string TestSet, ManifestFile[] Manifests, SpeechBuild? Speech,
+    double InitialLoadMilliseconds, AccuracyPhase Accuracy, Gate[] Gates, string[] Failures, bool Passed);

@@ -9,5 +9,10 @@
     <ProjectReference Include="../../src/Freehand.Core/Freehand.Core.csproj" />
     <ProjectReference Include="../../src/Freehand.Speech/Freehand.Speech.csproj" />
     <InternalsVisibleTo Include="Freehand.Recorder.Tests" />
+    <InternalsVisibleTo Include="Freehand.Evaluation.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The benchmark runs the frozen scorer from beside the evaluator. -->
+    <None Include="score_reports.py;normalization/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

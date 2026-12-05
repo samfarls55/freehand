@@ -4,6 +4,34 @@ This tool runs the real `DictationEngine` and the selected application's native
 speech worker. Capture replays a WAV file and injection counts delivery calls.
 It does not record a microphone, own the global hotkey, or type into another app.
 
+## Headless benchmark
+
+One command measures accuracy on the own-voice test set that `tools/Freehand.Recorder`
+writes to `%LOCALAPPDATA%\Freehand\test-set`:
+
+```powershell
+pwsh -File scripts/benchmark.ps1                 # tuning clips
+pwsh -File scripts/benchmark.ps1 -Split held-out # or all
+```
+
+It builds this checkout's app and evaluator, finds the pinned CPU model, and replays the
+split faster than real time through the real engine and the app's speech worker. It creates
+no window or tray icon, claims no single-instance lock, arms no key, and never touches the
+clipboard, `SendInput` or the microphone. The worker uses a data directory inside the run
+folder, so the installed Freehand can keep running.
+
+Final delivered text is scored against `cleanedReference` when a clip has one, otherwise
+against `reference`. Raw recognition is scored against the verbatim `reference`. Both use the
+frozen scorer below, run from an owned virtual environment in `artifacts/scorer-env` with the
+pinned packages. The script rebuilds it when `requirements-normalization.txt` changes and runs
+the scorer's self-test before every benchmark. Silence clips (empty reference) are kept out of
+the word error rate; any text they produce is a failure.
+
+The console shows accuracy per category and overall, with pass or fail against 0.995. The
+JSON report goes to ignored `artifacts/benchmark/<time>-<split>/report.json` and omits text
+unless `-IncludeText` is given. The exit code is non-zero when the accuracy gate fails or any
+clip errors. Use `-TestSet`, `-App`, `-ModelSource` or `-Dotnet` to override the defaults.
+
 Prepare 60 public English read-speech clips with pinned source and audio hashes:
 
 ```powershell
