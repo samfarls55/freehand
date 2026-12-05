@@ -88,7 +88,7 @@ internal sealed class GpuModelDownload
     {
         public void Report(double value)
         {
-            var changed = Math.Floor(value * 100) != Math.Floor(owner.Progress * 100);
+            var changed = (int)(value * 100) != (int)(owner.Progress * 100);
             owner.Progress = value;
             if (changed) owner.Changed?.Invoke(owner, EventArgs.Empty);
         }

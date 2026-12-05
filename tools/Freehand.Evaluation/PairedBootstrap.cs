@@ -48,7 +48,7 @@ internal static class PairedBootstrap
         if (!before.Keys.Order(StringComparer.Ordinal).SequenceEqual(after.Keys.Order(StringComparer.Ordinal), StringComparer.Ordinal))
             throw new InvalidDataException("The reports score different clips.");
         var pairs = before.Select(item => (Words: item.Value.Words, Baseline: item.Value.Errors, Candidate: after[item.Key].Errors)).ToArray();
-        var random = new Random(seed);
+        var random = new Random(seed); // NOSONAR: a fixed seed makes the bootstrap reproducible; this is statistics, not security.
         var reductions = new double[resamples];
         for (var resample = 0; resample < resamples; resample++)
         {

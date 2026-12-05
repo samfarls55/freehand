@@ -90,7 +90,7 @@ internal static class Benchmark
         }
         if (app is null || model is null || python is null || output is null)
         {
-            Console.Error.WriteLine("Usage: Freehand.Evaluation benchmark --app APP --model MODEL --python PYTHON --output DIR [--model-manifest FILE] [--max-segment-seconds N] [--dictionary FILE] [--test-set DIR] [--split tuning|held-out|all] [--include-text] [--full] [--accuracy-only] [--completion-timeout-seconds N] [--compare EARLIER-REPORT]");
+            await Console.Error.WriteLineAsync("Usage: Freehand.Evaluation benchmark --app APP --model MODEL --python PYTHON --output DIR [--model-manifest FILE] [--max-segment-seconds N] [--dictionary FILE] [--test-set DIR] [--split tuning|held-out|all] [--include-text] [--full] [--accuracy-only] [--completion-timeout-seconds N] [--compare EARLIER-REPORT]");
             return 2;
         }
         if (timeoutSeconds is < 1 or > 300) throw new ArgumentException("Completion timeout must be 1-300 seconds.");
@@ -138,7 +138,7 @@ internal static class Benchmark
             return Program.ReadManifest(document.RootElement, options.TestSet);
         }).ToArray();
         var manifestFiles = manifests.Select(path => new ManifestFile(path, Sha256(path))).ToArray();
-        using var earlier = options.Baseline is null ? null : JsonDocument.Parse(File.ReadAllText(options.Baseline));
+        using var earlier = options.Baseline is null ? null : JsonDocument.Parse(await File.ReadAllTextAsync(options.Baseline, cancellationToken).ConfigureAwait(false));
         var refusal = earlier is null ? null : Comparison.Refusal(options.Baseline!, earlier.RootElement, SplitName(options.Split), manifestFiles);
         if (refusal is not null)
         {

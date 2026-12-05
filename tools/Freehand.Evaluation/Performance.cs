@@ -184,6 +184,7 @@ internal sealed class MemorySampler : IAsyncDisposable
     private readonly Task _loop;
     private long _measured, _speechAtPeak, _sharedAtPeak, _benchmark, _dedicated, _commit;
     private int _samples, _missing;
+    private bool _stopped;
     private string? _error;
 
     internal MemorySampler(IMemoryProbe probe)
@@ -197,7 +198,7 @@ internal sealed class MemorySampler : IAsyncDisposable
                 await Task.Delay(10, CancellationToken.None).ConfigureAwait(false);
                 Observe();
             }
-        });
+        }, CancellationToken.None);
     }
 
     internal async Task<MemoryPhase> StopAsync(bool gpuModel, long interfaceAllowance)
@@ -211,8 +212,11 @@ internal sealed class MemorySampler : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_stopped) return;
+        _stopped = true;
         await _stop.CancelAsync().ConfigureAwait(false);
         await _loop.ConfigureAwait(false);
+        _stop.Dispose();
     }
 
     private void Observe()

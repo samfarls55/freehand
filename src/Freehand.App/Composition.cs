@@ -104,7 +104,7 @@ public sealed class Composition : IAsyncDisposable, IHotkeyRecorder
             _served = new ServedSpeech(new SpeechWorkerClient(launcher, Models, reportFailure: ReportWorkerFailure),
                 install.IsInstalled ? CreateGpuSpeech() : null, reason => Logs.Write(Guid.Empty, reason));
             GpuDownload = new GpuModelDownload(install, _modelHttp,
-                install.IsInstalled ? Task.FromResult(false) : Task.Run(PlatformFactory.HasDiscreteGpu),
+                install.IsInstalled ? Task.FromResult(false) : Task.Run(PlatformFactory.HasDiscreteGpu, CancellationToken.None),
                 () => { _gpuInstallPending = true; QueuePreferences(); return Task.CompletedTask; },
                 reason => Logs.Write(Guid.Empty, reason));
             _served.SetIdleTimeout(TimeSpan.FromMinutes(_applied.IdleModelMinutes));
