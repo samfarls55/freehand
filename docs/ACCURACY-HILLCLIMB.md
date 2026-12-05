@@ -122,6 +122,20 @@ By kind, the 22 errors are:
 
 Two further notes for a fine-tuning spec. The 8-second segments cut long dictations mid-sentence, and the model then punctuates each segment as its own sentence; the scorer ignores punctuation, so this does not show in the accuracy figures. Both Qwen models produced text on the tuning silence clip `silence-03` at every setting; the held-out silence clip stayed empty.
 
+### Silence fix and product configuration, ticket #32
+
+`silence-03` is digital silence with two clicks of about 50 ms. Parakeet on the CPU writes nothing for it, because the CPU path has no speech detector and the model stays silent. On the GPU path the Silero detector normalizes each segment's loudness first, which boosted the silent tail about 400,000 times and the clicks 19 times; both passed and Qwen wrote a word for each. The engine now drops digitally silent segments before any model sees them, and the detector discards detections of 250 ms or less (Silero's default, was 0). The shortest one-word dictations detect at about 350 ms.
+
+Product configuration (Qwen3-ASR 1.7B Q4_K_M, 8 s, decoder context 1024), `scripts/benchmark.ps1 -Candidate qwen3-asr-1.7b-q4`, AC power. Latency is the 95th percentile plus the 65 ms delivery reserve.
+
+| Run | Build | Final accuracy | Silence with text | 10 s | 30 s | 60 s | Memory |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Tuning | `d567882` | 95.59% | 0 of 3 | **506 ms** | 603 ms | 614 ms | 590 MB |
+| Held-out | `b7f8a7b` | 96.39% | 0 of 1 | 462 ms | 507 ms | 396 ms | 590 MB |
+| Tuning, repeat | `b7f8a7b` | 95.59% | 0 of 3 | 488 ms | 568 ms | 654 ms | 590 MB |
+
+Accuracy is unchanged from the bake-off on both splits. The first tuning run missed the 10-second gate by 6 ms. These clips decode in one segment after release on the same release path as the bake-off, and per-clip times moved by up to 100 ms in both directions between runs (median +7 ms), so the miss is run-to-run variation. The 10-second class has little margin on this model.
+
 ## Public-speech hill climb, October 30, 2026
 
 Development status, October 30, 2026. Frozen source `b270da9`, **Qwen3-ASR 1.7B Q4_K_M**, scored **2.7173% normalized WER on the main fresh LibriSpeech 400** and **5.7823% on the separate fresh FLEURS 50**. The unchanged scorer gives **3.0955% across all 450**, with zero operational failures. The secondary set missed 5%; the candidate does not establish under 5% across every dataset or Sam's conversational dictation. Its complete desktop performance run passed the provisional ready-state latency and system RAM limits. On those same 450 recordings, the CPU baseline scored 4.1658%: the candidate made 102 fewer errors, a 25.69% reduction (paired recording bootstrap 95% interval 16.21–34.91%).
