@@ -32,9 +32,12 @@ public sealed class SpeechPausesTests
     [InlineData("It puts a period in that sentence. When it's really one sentence.",
         "It puts a period in that sentence when it's really one sentence.")]
     [InlineData("Replace the doors. Which should save money.", "Replace the doors which should save money.")]
-    // "I" and acronyms keep their capitals.
+    // "I", acronyms and mixed-case names keep their capitals.
     [InlineData("It works because. I tested it.", "It works because I tested it.")]
     [InlineData("Send it to. NASA today.", "Send it to NASA today.")]
+    [InlineData("Send it to. OpenAI.", "Send it to OpenAI.")]
+    // A question is a sentence of its own.
+    [InlineData("It's ready. When should we leave?", "It's ready. When should we leave?")]
     // Real sentence ends stay, including a sentence that opens with a clause and goes on to its own point.
     [InlineData("I'd love that. Then we can go.", "I'd love that. Then we can go.")]
     [InlineData("We'll go with plan A. Then we ship.", "We'll go with plan A. Then we ship.")]

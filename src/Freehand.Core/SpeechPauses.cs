@@ -117,8 +117,8 @@ internal static class SpeechPauses
             if (!CannotEnd.Contains(last[..^1].Replace('’', '\''))
                 && !(Continues.Contains(first) && IsFragment(words.AsSpan(i + 1)))) continue;
             words[i] = last[..^1];
-            var keepCapital = first == "I" || first.StartsWith("I'", StringComparison.Ordinal)
-                || (first.Length > 1 && first.All(char.IsUpper));
+            // "I", and names with a capital past their first letter: "NASA", "OpenAI".
+            var keepCapital = first == "I" || first.StartsWith("I'", StringComparison.Ordinal) || first.Skip(1).Any(char.IsUpper);
             if (!keepCapital) words[i + 1] = char.ToLowerInvariant(next[0]) + next[1..];
         }
         return string.Join(' ', words);
@@ -142,7 +142,9 @@ internal static class SpeechPauses
         {
             var word = words[i];
             if (word.EndsWith(',') || word.EndsWith(';') || word.EndsWith(':')) return false;
-            if (word.EndsWith('.') || word.EndsWith('!') || word.EndsWith('?')) return true;
+            // "When should we leave?" is a question of its own.
+            if (word.EndsWith('?')) return false;
+            if (word.EndsWith('.') || word.EndsWith('!')) return true;
         }
         return words.Length <= 8;
     }
