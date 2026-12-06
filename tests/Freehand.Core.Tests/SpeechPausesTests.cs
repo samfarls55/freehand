@@ -95,6 +95,16 @@ public sealed class SpeechPausesTests
         pieces[3].Audio.Length.ShouldBe(AudioChunk.SampleRate + SpeechPauses.BridgeSideSamples);
     }
 
+    [Fact]
+    public void A_bridge_skips_a_thinking_pause_at_the_cut_to_carry_speech_from_both_sides()
+    {
+        // "I'm gonna ... try to figure out": a 2.5 second pause, with the cut inside it.
+        var bridge = SpeechPauses.Bridge(Speech(3).Concat(Silence(1.5)).ToArray(), Silence(1).Concat(Speech(3)).ToArray());
+        bridge.Length.ShouldBe(2 * SpeechPauses.BridgeSideSamples);
+        // A quarter second of the pause is kept on each side; the rest of the bridge is speech.
+        bridge.Count(sample => Math.Abs(sample) == 0.0002f).ShouldBe(2 * 12 * AudioChunk.SampleRate / 50);
+    }
+
     // A tone at the given RMS level, and room noise well under speech.
     private static float[] Speech(double seconds, float level = 0.1f) => Enumerable.Range(0, (int)(seconds * AudioChunk.SampleRate))
         .Select(i => level * MathF.Sqrt(2) * MathF.Sin(i * 0.1f)).ToArray();

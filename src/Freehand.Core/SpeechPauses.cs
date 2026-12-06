@@ -12,7 +12,7 @@ internal readonly record struct SpeechPiece(ReadOnlyMemory<float> Audio, bool Is
 /// </summary>
 /// <remarks>
 /// Three measures. Long pauses are shortened before the model hears them, so punctuation follows the
-/// words. Each segment cut also gets a bridge: the audio on both sides of the cut, decoded as one
+/// words. Each segment cut also gets a bridge: the speech on both sides of the cut, decoded as one
 /// piece. Where the bridge reads straight through the cut, with no punctuation, the period the model
 /// wrote at the end of the earlier segment is dropped. Last, a period the words around it rule out,
 /// such as one after "to" or before "when", is dropped wherever it falls.
@@ -34,17 +34,8 @@ internal static class SpeechPauses
     internal static ReadOnlyMemory<float> ShortenPauses(ReadOnlyMemory<float> samples)
     {
         var span = samples.Span;
-        var levels = new float[span.Length / Frame];
+        var (levels, quiet) = Levels(span);
         if (levels.Length <= KeptPauseFrames) return samples;
-        for (var f = 0; f < levels.Length; f++)
-        {
-            double energy = 0;
-            foreach (var sample in span.Slice(f * Frame, Frame)) energy += (double)sample * sample;
-            levels[f] = (float)Math.Sqrt(energy / Frame);
-        }
-        var sorted = levels.ToArray();
-        Array.Sort(sorted);
-        var quiet = Math.Clamp(3 * sorted[sorted.Length / 10], MinimumQuiet, MaximumQuiet);
 
         List<(int Start, int End)> removed = [];
         for (var f = 0; f < levels.Length;)
@@ -71,9 +62,36 @@ internal static class SpeechPauses
         return shortened;
     }
 
-    /// <summary>The end of the audio before a cut followed by the start of the audio after it.</summary>
+    // The RMS level of each 20 ms frame, and the level below which a frame is quiet.
+    private static (float[] Levels, float Quiet) Levels(ReadOnlySpan<float> span)
+    {
+        var levels = new float[span.Length / Frame];
+        for (var f = 0; f < levels.Length; f++)
+        {
+            double energy = 0;
+            foreach (var sample in span.Slice(f * Frame, Frame)) energy += (double)sample * sample;
+            levels[f] = (float)Math.Sqrt(energy / Frame);
+        }
+        if (levels.Length == 0) return (levels, MinimumQuiet);
+        var sorted = levels.ToArray();
+        Array.Sort(sorted);
+        return (levels, Math.Clamp(3 * sorted[sorted.Length / 10], MinimumQuiet, MaximumQuiet));
+    }
+
+    /// <summary>The last speech before a cut followed by the first speech after it.</summary>
+    /// <remarks>
+    /// The cut falls in the quietest part of a segment, often a thinking pause. Two seconds of audio taken there can
+    /// hold only a fragment of the last word, which the model drops, so the bridge cannot read through the cut. Each
+    /// side skips the pause at the cut instead, keeping a quarter second of it, then takes up to two seconds.
+    /// </remarks>
     internal static float[] Bridge(ReadOnlySpan<float> before, ReadOnlySpan<float> after)
     {
+        var (beforeLevels, beforeQuiet) = Levels(before);
+        var trailing = beforeLevels.Length - 1 - Array.FindLastIndex(beforeLevels, level => level >= beforeQuiet);
+        before = before[..(before.Length - Math.Max(0, trailing - KeptPauseFrames / 2) * Frame)];
+        var (afterLevels, afterQuiet) = Levels(after);
+        var leading = Array.FindIndex(afterLevels, level => level >= afterQuiet);
+        after = after[(Math.Max(0, (leading < 0 ? afterLevels.Length : leading) - KeptPauseFrames / 2) * Frame)..];
         before = before[Math.Max(0, before.Length - BridgeSideSamples)..];
         after = after[..Math.Min(after.Length, BridgeSideSamples)];
         var bridge = new float[before.Length + after.Length];
