@@ -105,6 +105,10 @@ public sealed class SpeechPausesTests
         bridge.Count(sample => Math.Abs(sample) == 0.0002f).ShouldBe(2 * 12 * AudioChunk.SampleRate / 50);
     }
 
+    [Fact]
+    public void A_release_just_after_a_cut_bridges_less_than_a_frame() =>
+        SpeechPauses.Bridge(Speech(3), Speech(0.01)).Length.ShouldBe(SpeechPauses.BridgeSideSamples + 160);
+
     // A tone at the given RMS level, and room noise well under speech.
     private static float[] Speech(double seconds, float level = 0.1f) => Enumerable.Range(0, (int)(seconds * AudioChunk.SampleRate))
         .Select(i => level * MathF.Sqrt(2) * MathF.Sin(i * 0.1f)).ToArray();

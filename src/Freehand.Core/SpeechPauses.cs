@@ -72,10 +72,10 @@ internal static class SpeechPauses
             foreach (var sample in span.Slice(f * Frame, Frame)) energy += (double)sample * sample;
             levels[f] = (float)Math.Sqrt(energy / Frame);
         }
-        if (levels.Length == 0) return (levels, MinimumQuiet);
         var sorted = levels.ToArray();
         Array.Sort(sorted);
-        return (levels, Math.Clamp(3 * sorted[sorted.Length / 10], MinimumQuiet, MaximumQuiet));
+        // Audio after a cut can be shorter than a frame when the key is released just after it.
+        return (levels, Math.Clamp(3 * sorted.ElementAtOrDefault(sorted.Length / 10), MinimumQuiet, MaximumQuiet));
     }
 
     /// <summary>The last speech before a cut followed by the first speech after it.</summary>
