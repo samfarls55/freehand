@@ -60,9 +60,11 @@ public sealed class ProgressiveTranscriptionTests
         injector.Injected.ShouldBeEmpty();
         key.Release();
         await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
-        // Segment, the bridge across its cut once two seconds follow it, then the tail.
+        // Segment, the bridge across its cut once two seconds follow it, then the tail. The bridge keeps a quarter second
+        // of the pause at the cut on each side.
         speech.Samples.Count.ShouldBe(3);
-        speech.Samples[1].ShouldBe(2 * SpeechPauses.BridgeSideSamples);
+        speech.Samples[1].ShouldBeInRange(2 * SpeechPauses.BridgeSideSamples - 2 * AudioChunk.SampleRate / 5,
+            2 * SpeechPauses.BridgeSideSamples);
         speech.Audio[0].ToArray().Concat(speech.Audio[2].ToArray()).ShouldBe(audio.Concat(Tone(320)));
         speech.Samples.ShouldAllBe(count => count <= 8 * AudioChunk.SampleRate);
         engine.LastResult!.AudioDuration.TotalSeconds.ShouldBe(10.02, 0.0001);
@@ -104,10 +106,12 @@ public sealed class ProgressiveTranscriptionTests
         await capture.SendAndWaitAsync(audio).WaitAsync(TimeSpan.FromSeconds(2));
         key.Release();
         await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
-        // The bridge waited for release and took all of the tail, which is shorter than two seconds.
+        // The bridge waited for release and took all of the tail, which is shorter than two seconds, less any of the
+        // pause more than a quarter second from speech.
         speech.Samples.Count.ShouldBe(3);
         speech.Samples[2].ShouldBeLessThan(SpeechPauses.BridgeSideSamples);
-        speech.Samples[1].ShouldBe(SpeechPauses.BridgeSideSamples + speech.Samples[2]);
+        speech.Samples[1].ShouldBeInRange(SpeechPauses.BridgeSideSamples + speech.Samples[2] - 2 * AudioChunk.SampleRate / 5,
+            SpeechPauses.BridgeSideSamples + speech.Samples[2]);
     }
 
     [Fact]

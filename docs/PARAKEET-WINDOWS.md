@@ -63,9 +63,14 @@ for the measurements and their limits.
 Recordings are split into pieces of at most 15 seconds, favoring
 pauses scored over 200 ms. Completed pieces decode while capture continues. The model
 reads a long pause, or the end of a piece, as the end of a sentence. Pauses between words
-are shortened to half a second before decoding. After each cut, a bridge of two seconds
-on either side also decodes. Where it reads straight through the cut, the period ending
-the earlier piece is dropped. Release
+are shortened to half a second before decoding. After each cut, a bridge across it also
+decodes: the last two seconds of speech before the cut and the first two seconds of audio
+after it. The cut usually falls in a pause, so the bridge keeps only a quarter second of
+the pause on each side. Without that, a thinking pause left the bridge only a fragment of
+the last word, and it could not read through. Where
+it reads straight through the cut, the period ending
+the earlier piece is dropped. A period the words around it rule out, after "to" or "the",
+or before a short clause starting "when" or "because", is dropped wherever it falls. Release
 drains capture and finishes the tail before correcting and inserting the whole transcript.
 One retained recording supports retry without repeating delivery.
 

@@ -15,13 +15,46 @@ public sealed class SpeechPausesTests
     // The bridge also ends a sentence there.
     [InlineData("That's the remodel.", "the remodel. We had", "We had decided.", "That's the remodel. We had decided.")]
     // A comma at the cut is no better than the period, so the period stays.
-    [InlineData("Replace the doors.", "the doors, which should", "Which should save money.", "Replace the doors. Which should save money.")]
+    [InlineData("Replace the doors.", "the doors, we should", "We should save money.", "Replace the doors. We should save money.")]
     // The bridge heard different words around the cut, so it can't say.
-    [InlineData("While a.", "while a recording is", "Cording is in progress.", "While a. Cording is in progress.")]
+    [InlineData("Then we record.", "we recorded it", "It went well.", "Then we record. It went well.")]
     // A segment that ends with a question mark keeps it.
     [InlineData("Can we move it?", "move it to ten", "To ten thirty.", "Can we move it? To ten thirty.")]
     public void A_bridge_decides_the_period_at_a_cut(string before, string bridge, string after, string joined) =>
         SpeechPauses.Join([(before, false), (bridge, true), (after, false)]).ShouldBe(joined);
+
+    [Theory]
+    // A word that cannot end a sentence: the period is a pause, at a cut or inside a segment.
+    [InlineData("First pass worked pretty well. Now it's time for me to. See how it handles long pauses.",
+        "First pass worked pretty well. Now it's time for me to see how it handles long pauses.")]
+    [InlineData("We found the. Camping stove.", "We found the camping stove.")]
+    // A word that continues the sentence before it.
+    [InlineData("It puts a period in that sentence. When it's really one sentence.",
+        "It puts a period in that sentence when it's really one sentence.")]
+    [InlineData("Replace the doors. Which should save money.", "Replace the doors which should save money.")]
+    // "I", acronyms and mixed-case names keep their capitals.
+    [InlineData("It works because. I tested it.", "It works because I tested it.")]
+    [InlineData("Send it to. NASA today.", "Send it to NASA today.")]
+    [InlineData("Send it to. OpenAI.", "Send it to OpenAI.")]
+    // A question is a sentence of its own.
+    [InlineData("It's ready. When should we leave?", "It's ready. When should we leave?")]
+    // Real sentence ends stay, including a sentence that opens with a clause and goes on to its own point.
+    [InlineData("I'd love that. Then we can go.", "I'd love that. Then we can go.")]
+    [InlineData("We'll go with plan A. Then we ship.", "We'll go with plan A. Then we ship.")]
+    [InlineData("People aren't aware of. It should be funny.", "People aren't aware of. It should be funny.")]
+    [InlineData("Piggybacking off the first one. When I look at this box, I want a snappy title.",
+        "Piggybacking off the first one. When I look at this box, I want a snappy title.")]
+    [InlineData("I really like this. When you click the button it should flip over and show a blurb.",
+        "I really like this. When you click the button it should flip over and show a blurb.")]
+    [InlineData("Call Dr. Smith. When you can.", "Call Dr. Smith when you can.")]
+    [InlineData("Is it the? When does it start?", "Is it the? When does it start?")]
+    public void A_period_between_words_that_cannot_part_is_a_pause(string transcript, string joined) =>
+        SpeechPauses.Join([(transcript, false)]).ShouldBe(joined);
+
+    [Fact]
+    public void A_cut_the_bridge_cannot_read_still_joins_a_broken_sentence() =>
+        SpeechPauses.Join([("Now it's time for me to.", false), ("me to. See how", true), ("See how it goes.", false)])
+            .ShouldBe("Now it's time for me to see how it goes.");
 
     [Fact]
     public void Silent_segments_and_their_bridges_are_skipped() =>
@@ -61,6 +94,20 @@ public sealed class SpeechPausesTests
         pieces[1].Audio.Length.ShouldBe(SpeechPauses.BridgeSideSamples + AudioChunk.SampleRate);
         pieces[3].Audio.Length.ShouldBe(AudioChunk.SampleRate + SpeechPauses.BridgeSideSamples);
     }
+
+    [Fact]
+    public void A_bridge_skips_a_thinking_pause_at_the_cut_to_carry_speech_from_both_sides()
+    {
+        // "I'm gonna ... try to figure out": a 2.5 second pause, with the cut inside it.
+        var bridge = SpeechPauses.Bridge(Speech(3).Concat(Silence(1.5)).ToArray(), Silence(1).Concat(Speech(3)).ToArray());
+        bridge.Length.ShouldBe(2 * SpeechPauses.BridgeSideSamples);
+        // A quarter second of the pause is kept on each side; the rest of the bridge is speech.
+        bridge.Count(sample => Math.Abs(sample) == 0.0002f).ShouldBe(2 * 12 * AudioChunk.SampleRate / 50);
+    }
+
+    [Fact]
+    public void A_release_just_after_a_cut_bridges_less_than_a_frame() =>
+        SpeechPauses.Bridge(Speech(3), Speech(0.01)).Length.ShouldBe(SpeechPauses.BridgeSideSamples + 160);
 
     // A tone at the given RMS level, and room noise well under speech.
     private static float[] Speech(double seconds, float level = 0.1f) => Enumerable.Range(0, (int)(seconds * AudioChunk.SampleRate))
