@@ -63,6 +63,7 @@ public sealed class SpeechPausesTests
     [InlineData("If you already have those numbers, that's fine too.", "If you already have those numbers, that's fine too.")]
     [InlineData("But I'm noticing that in the table above, you said one machine.", "But I'm noticing that in the table above, you said one machine.")]
     [InlineData("It works well, I think.", "It works well, I think.")]
+    [InlineData("It was broken, I was told, before we arrived.", "It was broken, I was told, before we arrived.")]
     [InlineData("I think we should, I think we should push it.", "I think we should, I think we should push it.")]
     [InlineData("I want to send it to Mark, I mean Mike, today.", "I want to send it to Mark, I mean Mike, today.")]
     [InlineData("Two, it's faster and three, it uses less memory.", "Two, it's faster and three, it uses less memory.")]

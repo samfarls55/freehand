@@ -144,7 +144,7 @@ internal static class SpeechPauses
         for (var i = 0; i + 3 < words.Length; i++)
         {
             if (i > 0 && words[i - 1].Length > 0 && ".,!?;:".Contains(words[i - 1][^1])) clause = i;
-            if (!words[i].EndsWith(',') || !Splices(words.AsSpan(clause, i + 1 - clause), words[i + 1], words[i + 2])) continue;
+            if (!words[i].EndsWith(',') || !Splices(words.AsSpan(clause, i + 1 - clause), words.AsSpan(i + 1, 3))) continue;
             words[i] = words[i][..^1] + ".";
             words[i + 1] = char.ToUpperInvariant(words[i + 1][0]) + words[i + 1][1..];
         }
@@ -153,18 +153,19 @@ internal static class SpeechPauses
 
     // The GPU model writes a comma where the speaker pauses between two sentences: "it doesn't do a good job of filling
     // it in, I just said". Only a comma between two clauses that each open with a subject pronoun becomes a period. One
-    // after an opening clause ("If you want, I can"), before a tag ("It works, I think.") or a cue ("Mark, I mean Mike"),
-    // in a restart ("I think we should, I think we should go") or after a list number ("and three, it") stays.
-    private static bool Splices(ReadOnlySpan<string> before, string next, string after)
+    // after an opening clause ("If you want, I can"), before a tag ("It works, I think.", "It broke, I was told, before")
+    // or a cue ("Mark, I mean Mike"), in a restart ("I think we should, I think we should go") or after a list number
+    // ("and three, it") stays. A tag is punctuated within the three words after the comma.
+    private static bool Splices(ReadOnlySpan<string> before, ReadOnlySpan<string> following)
     {
         var lead = 0;
         while (lead < before.Length && Leads.Contains(Bare(before[lead]))) lead++;
-        if (before.Length - lead < 3 || !Subjects.Contains(Bare(before[lead])) || !Subjects.Contains(Bare(next))) return false;
+        if (before.Length - lead < 3 || !Subjects.Contains(Bare(before[lead])) || !Subjects.Contains(Bare(following[0]))) return false;
         foreach (var word in before) if (Subordinators.Contains(Bare(word))) return false;
+        foreach (var word in following) if (word.Length == 0 || char.IsPunctuation(word[^1])) return false;
         var end = Bare(before[^1]);
-        if (end.All(char.IsDigit) || ListNumbers.Contains(end) || after.Length == 0
-            || char.IsPunctuation(next[^1]) || char.IsPunctuation(after[^1])) return false;
-        var (first, second) = (Bare(next), Bare(after));
+        if (end.All(char.IsDigit) || ListNumbers.Contains(end)) return false;
+        var (first, second) = (Bare(following[0]), Bare(following[1]));
         return !(first == Bare(before[lead]) && lead + 1 < before.Length && second == Bare(before[lead + 1]))
             && (first, second) is not ("i", "mean") and not ("you", "know");
     }
