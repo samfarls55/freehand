@@ -44,8 +44,9 @@ running. Explicit Quit shuts it down.
 - Transcripts appear after the user releases the key. The current product does not
   provide a live text stream while the user speaks.
 - History supports search, copying, deletion, and bounded pages.
-- The dictionary supports saved terms and explicit correction pairs. Bare terms
-  do not currently influence recognition. Preserve the shared correction contract.
+- The dictionary supports terms and explicit correction pairs. A term biases
+  recognition and is written as saved however it is heard: split, hyphenated,
+  cased differently, or plural. Preserve the shared correction contract.
 - Settings include the hotkey, automatic text insertion, history, Windows login
   startup, and the idle timeout for releasing the speech model.
 - Preserve recordings that can be retried and transcripts that could not be

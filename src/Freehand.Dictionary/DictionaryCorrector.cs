@@ -10,7 +10,7 @@ public sealed record AppliedCorrection(string From, string To, int Count);
 public readonly record struct CorrectionRange(int Start, int Length);
 
 /// <summary>
-/// Rewrites transcribed text using the dictionary's correction pairs.
+/// Rewrites transcribed text using the dictionary's corrections and terms.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -23,7 +23,7 @@ public readonly record struct CorrectionRange(int Start, int Length);
 /// implementations of one contract, and <c>shared/dictionary-test-vectors.json</c> is what
 /// stops them drifting. <b>Change the semantics there first.</b>
 /// </para>
-/// <para>Three rules, all load-bearing:</para>
+/// <para>Five rules, all load-bearing:</para>
 /// <list type="number">
 /// <item><b>Longest match first.</b> "Claude Code" is applied before "Claude", so the longer
 /// rule isn't pre-empted by a shorter one that overlaps it.</item>
@@ -31,6 +31,11 @@ public readonly record struct CorrectionRange(int Start, int Length);
 /// "cloud code" can never touch "Cloudflare" or the ordinary word "cloud".</item>
 /// <item><b>Glued words still match.</b> Engines run words together — "CloudCode",
 /// "cloud-code" — so the gap between parts is matched as optional whitespace or hyphens.</item>
+/// <item><b>Plurals carry over.</b> A trailing "s" or "es" matches and follows the
+/// replacement, so "work trees" becomes "worktrees".</item>
+/// <item><b>Terms spell.</b> A term is its own trigger, with a gap allowed between any two
+/// letters, so "work tree" and "Work-Tree" both become "worktree". Text already written
+/// exactly as the replacement is protected but not reported.</item>
 /// </list>
 /// </remarks>
 public sealed class DictionaryCorrector
@@ -45,10 +50,10 @@ public sealed class DictionaryCorrector
 
     private readonly List<Rule> _rules;
 
-    private sealed record Rule(Regex Regex, string Replacement, string Trigger);
+    private sealed record Rule(Regex Regex, string Replacement);
 
-    /// <summary>Compiles the enabled correction entries into an ordered rule set.</summary>
-    /// <param name="entries">The dictionary. Terms and disabled entries are ignored here.</param>
+    /// <summary>Compiles the enabled entries into an ordered rule set.</summary>
+    /// <param name="entries">The dictionary. Disabled entries are ignored here.</param>
     public DictionaryCorrector(IEnumerable<DictionaryEntry> entries)
     {
         // Longest trigger first. Sorting by the trigger's length is what makes "Claude Code"
@@ -60,10 +65,11 @@ public sealed class DictionaryCorrector
         // between triggers of identical length, which cannot overlap the same span twice —
         // so the observable result is the same either way.
         _rules = entries
-            .Where(e => e.IsEnabled && e.Kind == EntryKind.Correction)
-            .Where(e => !string.IsNullOrWhiteSpace(e.Hear))
-            .OrderByDescending(e => e.Hear.Length)
-            .Select(e => MakeRule(e.Hear, e.Write))
+            .Where(e => e.IsEnabled)
+            .Select(e => e.Kind == EntryKind.Correction ? (Trigger: e.Hear, e.Write, SplitLetters: false) : (Trigger: e.Write, e.Write, SplitLetters: true))
+            .Where(e => !string.IsNullOrWhiteSpace(e.Trigger))
+            .OrderByDescending(e => e.Trigger.Length)
+            .Select(e => MakeRule(e.Trigger, e.Write, e.SplitLetters))
             .OfType<Rule>()
             .ToList();
     }
@@ -95,36 +101,40 @@ public sealed class DictionaryCorrector
 
         foreach (var rule in _rules)
         {
-            var matches = rule.Regex.Matches(result);
+            // A plural's "s" or "es" follows the replacement.
+            var matches = rule.Regex.Matches(result)
+                .Select(m => (m.Index, m.Length, m.Value, Text: rule.Replacement + m.Groups["plural"].Value.ToLowerInvariant()))
+                .ToList();
             if (matches.Count == 0) continue;
 
-            // Record what the engine actually produced, not the rule's trigger — seeing the
-            // real mishearing is the point, and it can differ in case or spacing
-            // ("CloudCode" matched by "cloud code").
-            var heard = matches[0].Value;
-
             // Append the replacement literally. Track its characters, including any
-            // surviving parts of earlier replacements that a later rule modifies.
-            (result, ranges) = Rewrite(result, matches, rule.Replacement, ranges);
+            // surviving parts of earlier replacements that a later rule modifies. A match
+            // already written as its replacement is rewritten too, so cleanup can't recase it.
+            (result, ranges) = Rewrite(result, matches, ranges);
 
-            applied.Add(new AppliedCorrection(heard, rule.Replacement, matches.Count));
+            // Report only real changes: a term spoken correctly is not a correction. Record
+            // what the engine actually produced, not the rule's trigger — seeing the real
+            // mishearing is the point, and it can differ in case or spacing ("CloudCode"
+            // matched by "cloud code").
+            var changed = matches.Where(m => !string.Equals(m.Value, m.Text, StringComparison.Ordinal)).ToList();
+            if (changed.Count > 0) applied.Add(new AppliedCorrection(changed[0].Value, rule.Replacement, changed.Count));
         }
 
         return (result, applied, ranges);
     }
 
-    private static (string Text, List<CorrectionRange> Ranges) Rewrite(string text, MatchCollection matches,
-        string replacement, List<CorrectionRange> previousRanges)
+    private static (string Text, List<CorrectionRange> Ranges) Rewrite(string text,
+        List<(int Index, int Length, string Value, string Text)> matches, List<CorrectionRange> previousRanges)
     {
         var output = new StringBuilder(text.Length);
         var ranges = new List<CorrectionRange>();
         var sourceAt = 0;
         var rangeIndex = 0;
-        foreach (Match match in matches)
+        foreach (var match in matches)
         {
             CopyUntil(match.Index);
-            AddRange(output.Length, replacement.Length);
-            output.Append(replacement);
+            AddRange(output.Length, match.Text.Length);
+            output.Append(match.Text);
             sourceAt = match.Index + match.Length;
         }
         CopyUntil(text.Length);
@@ -160,7 +170,9 @@ public sealed class DictionaryCorrector
     /// <remarks>
     /// <para>
     /// Parts are joined with <c>[\s\-]*</c> — zero or more spaces or hyphens — which catches
-    /// "CloudCode" and "Cloud-Code" alongside the spaced form.
+    /// "CloudCode" and "Cloud-Code" alongside the spaced form. A term splits into single
+    /// letters instead, because the engine may break it anywhere: "worktree" as "work tree".
+    /// An optional "s" or "es" before the end fence catches plurals.
     /// </para>
     /// <para>
     /// The fences are lookarounds on letters and digits rather than <c>\b</c>. <c>\b</c>
@@ -169,26 +181,25 @@ public sealed class DictionaryCorrector
     /// guarantee, and it's what keeps "cloud code" off "Cloudflare".
     /// </para>
     /// </remarks>
-    private static Rule? MakeRule(string trigger, string replacement)
+    private static Rule? MakeRule(string trigger, string replacement, bool splitLetters)
     {
         // NFC here too, matching Apply(): a trigger typed into the UI and one read back from
         // the dictionary file can arrive in different normal forms.
         var parts = trigger
             .Normalize(NormalizationForm.FormC)
             .Trim()
-            .Split(PhraseSeparators, StringSplitOptions.RemoveEmptyEntries)
-            .Select(Regex.Escape)
-            .ToArray();
+            .Split(PhraseSeparators, StringSplitOptions.RemoveEmptyEntries);
+        if (splitLetters) parts = string.Concat(parts).Select(c => c.ToString()).ToArray();
 
         if (parts.Length == 0) return null;
 
-        var body = string.Join(@"[\s\-]*", parts);
-        var pattern = $@"(?<![\p{{L}}\p{{N}}]){body}(?![\p{{L}}\p{{N}}])";
+        var body = string.Join(@"[\s\-]*", parts.Select(Regex.Escape));
+        var pattern = $@"(?<![\p{{L}}\p{{N}}]){body}(?<plural>e?s)?(?![\p{{L}}\p{{N}}])";
 
         try
         {
             var regex = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeout);
-            return new Rule(regex, replacement, trigger);
+            return new Rule(regex, replacement);
         }
         catch (ArgumentException)
         {
