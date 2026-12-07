@@ -13,7 +13,12 @@
     "  3. Longest match first - a longer trigger wins over a shorter overlapping one.",
     "  4. Glued words match   - parts may be separated by any number of spaces or hyphens,",
     "                           including none at all.",
-    "  5. Disabled is inert   - a disabled entry changes nothing."
+    "  5. Disabled is inert   - a disabled entry changes nothing.",
+    "  6. Plurals match       - a trigger followed by s or es matches, and the s or es",
+    "                           follows the replacement.",
+    "  7. Terms spell         - a term rewrites any spacing, hyphenation or casing of its",
+    "                           letters to the term as written. Text already written",
+    "                           exactly as the replacement is never reported."
   ],
   "version": 1,
   "cases": [
@@ -238,7 +243,7 @@
       "expectedCorrections": []
     },
     {
-      "name": "a term entry never rewrites text",
+      "name": "a term fixes its casing",
       "entries": [
         {
           "kind": "term",
@@ -246,8 +251,13 @@
         }
       ],
       "input": "anthropic makes models.",
-      "expected": "anthropic makes models.",
-      "expectedCorrections": []
+      "expected": "Anthropic makes models.",
+      "expectedCorrections": [
+        {
+          "to": "Anthropic",
+          "count": 1
+        }
+      ]
     },
     {
       "name": "single word trigger is honoured when asked for",
@@ -361,6 +371,129 @@
           "count": 1
         }
       ]
+    },
+    {
+      "name": "a term joins its split form",
+      "entries": [
+        {
+          "kind": "term",
+          "write": "worktree"
+        }
+      ],
+      "input": "Make a work tree here.",
+      "expected": "Make a worktree here.",
+      "expectedCorrections": [
+        {
+          "to": "worktree",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "a term joins hyphenated and spaced forms",
+      "entries": [
+        {
+          "kind": "term",
+          "write": "worktree"
+        }
+      ],
+      "input": "a work-tree and a Work  Tree",
+      "expected": "a worktree and a worktree",
+      "expectedCorrections": [
+        {
+          "to": "worktree",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "name": "a term keeps a plural",
+      "entries": [
+        {
+          "kind": "term",
+          "write": "worktree"
+        }
+      ],
+      "input": "two work trees",
+      "expected": "two worktrees",
+      "expectedCorrections": [
+        {
+          "to": "worktree",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "a term keeps an es plural",
+      "entries": [
+        {
+          "kind": "term",
+          "write": "Sandbox"
+        }
+      ],
+      "input": "two sand boxes",
+      "expected": "two Sandboxes",
+      "expectedCorrections": [
+        {
+          "to": "Sandbox",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "a correction keeps a plural",
+      "entries": [
+        {
+          "kind": "correction",
+          "hear": "cloud code",
+          "write": "Claude Code"
+        }
+      ],
+      "input": "two cloud codes",
+      "expected": "two Claude Codes",
+      "expectedCorrections": [
+        {
+          "to": "Claude Code",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "a correctly written term is not reported",
+      "entries": [
+        {
+          "kind": "term",
+          "write": "worktree"
+        }
+      ],
+      "input": "a worktree and two worktrees",
+      "expected": "a worktree and two worktrees",
+      "expectedCorrections": []
+    },
+    {
+      "name": "a term must not bite into a longer word",
+      "entries": [
+        {
+          "kind": "term",
+          "write": "worktree"
+        }
+      ],
+      "input": "networktree worktreeish",
+      "expected": "networktree worktreeish",
+      "expectedCorrections": []
+    },
+    {
+      "name": "a plural must not stretch into a longer word",
+      "entries": [
+        {
+          "kind": "correction",
+          "hear": "cloud code",
+          "write": "Claude Code"
+        }
+      ],
+      "input": "the cloud codesmith",
+      "expected": "the cloud codesmith",
+      "expectedCorrections": []
     }
   ]
 }

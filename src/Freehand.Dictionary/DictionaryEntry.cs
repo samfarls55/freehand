@@ -9,7 +9,10 @@ namespace Freehand.Dictionary;
 /// </remarks>
 public enum EntryKind
 {
-    /// <summary>A word or phrase the engine should know exists. Biasing only.</summary>
+    /// <summary>
+    /// A correct spelling. Biasing, and the correction pass rewrites any spacing,
+    /// hyphenation, casing, or plural of it to the term as written.
+    /// </summary>
     Term,
 
     /// <summary>A mapping: when you hear X, write Y. Biasing *and* the correction pass.</summary>
@@ -102,10 +105,9 @@ public sealed record DictionaryWarning(string Message)
     /// <returns>Warnings to show the user, or empty if the entry looks safe.</returns>
     public static IReadOnlyList<DictionaryWarning> Check(DictionaryEntry entry)
     {
-        // Only the trigger side can misfire. A Term is never matched against text.
-        if (entry.Kind != EntryKind.Correction) return [];
-
-        var trigger = entry.Hear.Trim();
+        // Only the trigger side can misfire. A Term is its own trigger.
+        var isCorrection = entry.Kind == EntryKind.Correction;
+        var trigger = (isCorrection ? entry.Hear : entry.Write).Trim();
         if (trigger.Length == 0) return [];
 
         var warnings = new List<DictionaryWarning>();
@@ -127,7 +129,7 @@ public sealed record DictionaryWarning(string Message)
             }
         }
 
-        if (string.Equals(entry.Write.Trim(), trigger, StringComparison.OrdinalIgnoreCase))
+        if (isCorrection && string.Equals(entry.Write.Trim(), trigger, StringComparison.OrdinalIgnoreCase))
         {
             warnings.Add(new DictionaryWarning(
                 $"This rewrites “{trigger}” to itself, so it will never change anything."));

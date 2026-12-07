@@ -187,7 +187,7 @@ public sealed class DictionaryFile
     [
         "# Freehand dictionary",
         "#",
-        "#   Anthropic                 a saved term; it does not bias recognition",
+        "#   worktree                  a term; written this way however it is heard",
         "#   cloud code -> Claude Code a correction; when you hear X, write Y",
         "#   # off: some rule -> Rule  a disabled entry",
         "#",
