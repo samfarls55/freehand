@@ -35,7 +35,7 @@ public readonly record struct CorrectionRange(int Start, int Length);
 /// replacement, so "work trees" becomes "worktrees".</item>
 /// <item><b>Terms spell.</b> A term is its own trigger, with a gap allowed between any two
 /// letters, so "work tree" and "Work-Tree" both become "worktree". Text already written
-/// exactly as the replacement is left alone and not reported.</item>
+/// exactly as the replacement is protected but not reported.</item>
 /// </list>
 /// </remarks>
 public sealed class DictionaryCorrector
@@ -101,24 +101,23 @@ public sealed class DictionaryCorrector
 
         foreach (var rule in _rules)
         {
-            // A plural's "s" or "es" follows the replacement. A match already written exactly
-            // as its replacement is not a correction: a term spoken correctly reports nothing.
+            // A plural's "s" or "es" follows the replacement.
             var matches = rule.Regex.Matches(result)
                 .Select(m => (m.Index, m.Length, m.Value, Text: rule.Replacement + m.Groups["plural"].Value.ToLowerInvariant()))
-                .Where(m => !string.Equals(m.Value, m.Text, StringComparison.Ordinal))
                 .ToList();
             if (matches.Count == 0) continue;
 
-            // Record what the engine actually produced, not the rule's trigger — seeing the
-            // real mishearing is the point, and it can differ in case or spacing
-            // ("CloudCode" matched by "cloud code").
-            var heard = matches[0].Value;
-
             // Append the replacement literally. Track its characters, including any
-            // surviving parts of earlier replacements that a later rule modifies.
+            // surviving parts of earlier replacements that a later rule modifies. A match
+            // already written as its replacement is rewritten too, so cleanup can't recase it.
             (result, ranges) = Rewrite(result, matches, ranges);
 
-            applied.Add(new AppliedCorrection(heard, rule.Replacement, matches.Count));
+            // Report only real changes: a term spoken correctly is not a correction. Record
+            // what the engine actually produced, not the rule's trigger — seeing the real
+            // mishearing is the point, and it can differ in case or spacing ("CloudCode"
+            // matched by "cloud code").
+            var changed = matches.Where(m => !string.Equals(m.Value, m.Text, StringComparison.Ordinal)).ToList();
+            if (changed.Count > 0) applied.Add(new AppliedCorrection(changed[0].Value, rule.Replacement, changed.Count));
         }
 
         return (result, applied, ranges);

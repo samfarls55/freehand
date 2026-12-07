@@ -98,6 +98,25 @@ public sealed class DictationEngineTests
     }
 
     [Fact]
+    public async Task A_spelling_heard_correctly_is_protected_from_cleanup_without_being_reported()
+    {
+        var hotkey = new FakeHotkeySource();
+        var injector = new RecordingTextInjector();
+
+        await using var engine = Build(
+            FakeAudioCapture.Tone(1.0), hotkey, new FakeTranscriber("iPhone is ready"), injector,
+            DictionaryEntry.Correction("iphone", "iPhone"));
+
+        DictationResult? completed = null;
+        engine.Completed += (_, r) => completed = r;
+
+        await DictateAsync(hotkey, engine);
+
+        injector.Injected.ShouldHaveSingleItem().ShouldBe("iPhone is ready ");
+        completed.ShouldNotBeNull().Corrections.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task Each_finished_recording_is_offered_with_what_the_model_heard()
     {
         var hotkey = new FakeHotkeySource();
