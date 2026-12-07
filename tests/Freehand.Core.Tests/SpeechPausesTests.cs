@@ -67,6 +67,7 @@ public sealed class SpeechPausesTests
     [InlineData("I want to send it to Mark, I mean Mike, today.", "I want to send it to Mark, I mean Mike, today.")]
     [InlineData("Two, it's faster and three, it uses less memory.", "Two, it's faster and three, it uses less memory.")]
     [InlineData("I trust your taste, but I want you to be ambitious.", "I trust your taste, but I want you to be ambitious.")]
+    [InlineData("It works fine, I  just said so.", "It works fine, I  just said so.")]
     public void A_comma_between_two_sentences_is_a_pause(string transcript, string joined) =>
         SpeechPauses.Join([(transcript, false)]).ShouldBe(joined);
 

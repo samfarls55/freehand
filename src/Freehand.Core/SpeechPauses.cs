@@ -162,7 +162,8 @@ internal static class SpeechPauses
         if (before.Length - lead < 3 || !Subjects.Contains(Bare(before[lead])) || !Subjects.Contains(Bare(next))) return false;
         foreach (var word in before) if (Subordinators.Contains(Bare(word))) return false;
         var end = Bare(before[^1]);
-        if (end.All(char.IsDigit) || ListNumbers.Contains(end) || char.IsPunctuation(next[^1]) || char.IsPunctuation(after[^1])) return false;
+        if (end.All(char.IsDigit) || ListNumbers.Contains(end) || after.Length == 0
+            || char.IsPunctuation(next[^1]) || char.IsPunctuation(after[^1])) return false;
         var (first, second) = (Bare(next), Bare(after));
         return !(first == Bare(before[lead]) && lead + 1 < before.Length && second == Bare(before[lead + 1]))
             && (first, second) is not ("i", "mean") and not ("you", "know");
