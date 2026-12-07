@@ -51,6 +51,25 @@ public sealed class SpeechPausesTests
     public void A_period_between_words_that_cannot_part_is_a_pause(string transcript, string joined) =>
         SpeechPauses.Join([(transcript, false)]).ShouldBe(joined);
 
+    [Theory]
+    // Two clauses that each open with their subject: the GPU model's comma at the pause between sentences.
+    [InlineData("It doesn't do a good job of filling it in, I just said Claude Code.",
+        "It doesn't do a good job of filling it in. I just said Claude Code.")]
+    [InlineData("And then also, it cleans up your input, it supports unlimited offline dictation.",
+        "And then also, it cleans up your input. It supports unlimited offline dictation.")]
+    [InlineData("You were right the first time, you can cut it back.", "You were right the first time. You can cut it back.")]
+    // An opening clause, a tag, a restart, a cue or a list number keeps its comma.
+    [InlineData("When I look at this box, I want a snappy title.", "When I look at this box, I want a snappy title.")]
+    [InlineData("If you already have those numbers, that's fine too.", "If you already have those numbers, that's fine too.")]
+    [InlineData("But I'm noticing that in the table above, you said one machine.", "But I'm noticing that in the table above, you said one machine.")]
+    [InlineData("It works well, I think.", "It works well, I think.")]
+    [InlineData("I think we should, I think we should push it.", "I think we should, I think we should push it.")]
+    [InlineData("I want to send it to Mark, I mean Mike, today.", "I want to send it to Mark, I mean Mike, today.")]
+    [InlineData("Two, it's faster and three, it uses less memory.", "Two, it's faster and three, it uses less memory.")]
+    [InlineData("I trust your taste, but I want you to be ambitious.", "I trust your taste, but I want you to be ambitious.")]
+    public void A_comma_between_two_sentences_is_a_pause(string transcript, string joined) =>
+        SpeechPauses.Join([(transcript, false)]).ShouldBe(joined);
+
     [Fact]
     public void A_cut_the_bridge_cannot_read_still_joins_a_broken_sentence() =>
         SpeechPauses.Join([("Now it's time for me to.", false), ("me to. See how", true), ("See how it goes.", false)])
