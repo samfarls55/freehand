@@ -29,12 +29,13 @@ internal static class ReplayText
                 case "--split": split = args[++index]; break;
                 case "--output": output = Path.GetFullPath(args[++index]); break;
                 case "--python": python = args[++index]; break;
+                case "--punctuation-threshold": CleanupTagger.PunctuationThreshold = float.Parse(args[++index], CultureInfo.InvariantCulture); break;
                 default: pieces = Path.GetFullPath(args[index]); break;
             }
         }
         if (pieces is null || testSet is null || output is null || python is null || split is not ("tuning" or "held-out"))
         {
-            await Console.Error.WriteLineAsync("Usage: Freehand.Evaluation replay-text PIECES.jsonl --test-set DIR --split tuning|held-out --output DIR --python PYTHON").ConfigureAwait(false);
+            await Console.Error.WriteLineAsync("Usage: Freehand.Evaluation replay-text PIECES.jsonl --test-set DIR --split tuning|held-out --output DIR --python PYTHON [--punctuation-threshold T]").ConfigureAwait(false);
             return 2;
         }
         Directory.CreateDirectory(output);

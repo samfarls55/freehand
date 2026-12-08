@@ -8,7 +8,9 @@ namespace Freehand.Core;
 /// <summary>
 /// A small ELECTRA token classifier that marks the words of a transcript cleanup can delete: fillers, stutters,
 /// false starts and self-corrections. It only proposes deletions; <see cref="Apply"/> keeps a deletion only when the
-/// surrounding words show it is safe, so meaning stays intact. Ported from <c>work/lean/tagger/tag_eval.py</c>.
+/// surrounding words show it is safe, so meaning stays intact. Ported from <c>tools/Freehand.CleanupTagger/tag_eval.py</c>.
+/// A version 2 model also predicts the mark that should follow each word, which <see cref="RepairAndApply"/> uses to
+/// remove sentence breaks the speech model wrote at pauses, before deleting.
 /// </summary>
 public sealed class CleanupTagger
 {
@@ -44,7 +46,7 @@ public sealed class CleanupTagger
     public static CleanupTagger Load(Stream stream)
     {
         using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
-        if (!reader.ReadBytes(4).AsSpan().SequenceEqual("FHTG"u8) || reader.ReadInt32() != 1)
+        if (!reader.ReadBytes(4).AsSpan().SequenceEqual("FHTG"u8) || reader.ReadInt32() is not (1 or 2))
             throw new InvalidDataException("Not a Freehand cleanup model.");
         var weights = new Dictionary<string, float[]>(StringComparer.Ordinal);
         var buffer = Array.Empty<byte>();
@@ -66,20 +68,44 @@ public sealed class CleanupTagger
         return new CleanupTagger(weights, vocabulary);
     }
 
+    /// <summary>The marks the punctuation head predicts, in the order of its outputs.</summary>
+    internal enum Mark { None, Comma, Break, Question }
+
+    /// <summary>Whether this model has a punctuation head.</summary>
+    internal bool HasPunctuation => _weights.ContainsKey("punctuation_classifier.weight");
+
+    /// <summary>
+    /// The lowest probability at which the punctuation head may change a word's mark. Only the evaluator changes it.
+    /// </summary>
+    internal static float PunctuationThreshold { get; set; } = 0.9f;
+
     /// <summary>The probability that cleanup should delete each whitespace-separated word.</summary>
-    public float[] DeleteProbabilities(IReadOnlyList<string> words)
+    public float[] DeleteProbabilities(IReadOnlyList<string> words) => Predict(words).Delete;
+
+    /// <summary>
+    /// Per word, the delete probability and, with a punctuation head, the probability of each <see cref="Mark"/>
+    /// following it (four values per word; empty without a head). One encoder pass serves both.
+    /// </summary>
+    internal (float[] Delete, float[] Marks) Predict(IReadOnlyList<string> words)
     {
         var (ids, firstPiece) = Encode(words);
-        var logits = Forward(ids);
-        var result = new float[words.Count];
+        var (logits, marks) = Forward(ids);
+        var delete = new float[words.Count];
+        var probabilities = marks is null ? [] : new float[words.Count * 4];
         for (var w = 0; w < words.Count; w++)
         {
             var t = firstPiece[w];
             if (t < 0) continue;
-            float keep = logits[t * 2], delete = logits[t * 2 + 1], top = MathF.Max(keep, delete);
-            result[w] = MathF.Exp(delete - top) / (MathF.Exp(keep - top) + MathF.Exp(delete - top));
+            float keep = logits[t * 2], drop = logits[t * 2 + 1], top = MathF.Max(keep, drop);
+            delete[w] = MathF.Exp(drop - top) / (MathF.Exp(keep - top) + MathF.Exp(drop - top));
+            if (marks is null) continue;
+            var row = marks.AsSpan(t * 4, 4);
+            var highest = MathF.Max(MathF.Max(row[0], row[1]), MathF.Max(row[2], row[3]));
+            var sum = 0f;
+            for (var m = 0; m < 4; m++) sum += probabilities[w * 4 + m] = MathF.Exp(row[m] - highest);
+            for (var m = 0; m < 4; m++) probabilities[w * 4 + m] /= sum;
         }
-        return result;
+        return (delete, probabilities);
     }
 
     /// <summary>Token ids for one sequence, and the index of each word's first word piece (-1 when truncated).</summary>
@@ -179,9 +205,9 @@ public sealed class CleanupTagger
 
     private float[] W(string name) => _weights[name];
 
-    /// <summary>Logits [tokens, 2] for one sequence.</summary>
+    /// <summary>Keep/delete logits [tokens, 2] for one sequence, and mark logits [tokens, 4] when the model has a punctuation head.</summary>
     /// <remarks>Every layer reuses the same buffers, so one call allocates a few megabytes at most.</remarks>
-    private float[] Forward(int[] ids)
+    private (float[] Delete, float[]? Marks) Forward(int[] ids)
     {
         var n = ids.Length;
         var embedded = new float[n * Embedding];
@@ -234,7 +260,10 @@ public sealed class CleanupTagger
         }
         var logits = new float[n * 2];
         Linear(x, n, Hidden, 2, "classifier", logits);
-        return logits;
+        if (!HasPunctuation) return (logits, null);
+        var marks = new float[n * 4];
+        Linear(x, n, Hidden, 4, "punctuation_classifier", marks);
+        return (logits, marks);
     }
 
     private void Linear(float[] input, int rows, int inputs, int outputs, string name, float[] output)
@@ -321,8 +350,62 @@ public sealed class CleanupTagger
     public string Apply(string text)
     {
         var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return words.Length == 0 ? text : Delete(text, words, DeleteProbabilities(words));
+    }
+
+    /// <summary>
+    /// Repairs each word's mark where the punctuation head is confident it is wrong, then deletes as <see cref="Apply"/>
+    /// does, from the same encoder pass. The last word's mark is left alone.
+    /// </summary>
+    /// <remarks>
+    /// Removing a break lowercases the next word unless it is "I", has a capital past its first letter or is a
+    /// placeholder; adding one capitalizes it. A "!" counts as a break, so it stays when a break is predicted.
+    /// </remarks>
+    internal string RepairAndApply(string text)
+    {
+        var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (words.Length == 0) return text;
-        var probabilities = DeleteProbabilities(words);
+        var (delete, marks) = Predict(words);
+        if (marks.Length == 0) return Delete(text, words, delete);
+        for (var i = 0; i + 1 < words.Length; i++)
+        {
+            var current = MarkOf(words[i]);
+            var best = 0;
+            for (var m = 1; m < 4; m++) if (marks[i * 4 + m] > marks[i * 4 + best]) best = m;
+            if ((Mark)best == current || marks[i * 4 + best] < PunctuationThreshold) continue;
+            words[i] = WithMark(words[i], (Mark)best);
+            bool wasBreak = current >= Mark.Break, isBreak = best >= (int)Mark.Break;
+            var next = words[i + 1];
+            if (wasBreak && !isBreak && char.IsUpper(next[0]) && next != "I" && !next.StartsWith("I'", StringComparison.Ordinal)
+                && !next.StartsWith("I\u2019", StringComparison.Ordinal) && !next.Skip(1).Any(char.IsUpper)
+                && !next.Contains(TranscriptFinishing.PlaceholderPrefix, StringComparison.Ordinal))
+                words[i + 1] = char.ToLowerInvariant(next[0]) + next[1..];
+            else if (isBreak && !wasBreak && char.IsLower(next[0]))
+                words[i + 1] = char.ToUpperInvariant(next[0]) + next[1..];
+        }
+        return Delete(string.Join(' ', words), words, delete);
+    }
+
+    private const string Closers = "\"'\u201d\u2019\u00bb)]}";
+    private const string Marks = ".,?!;:";
+
+    private static Mark MarkOf(string word)
+    {
+        var body = word.TrimEnd(Closers.ToCharArray());
+        var run = body[body.TrimEnd(Marks.ToCharArray()).Length..];
+        return run.Contains('?') ? Mark.Question : run.Contains('.') || run.Contains('!') ? Mark.Break : run.Length > 0 ? Mark.Comma : Mark.None;
+    }
+
+    private static string WithMark(string word, Mark mark)
+    {
+        var body = word.TrimEnd(Closers.ToCharArray());
+        var closers = word[body.Length..];
+        var bare = body.TrimEnd(Marks.ToCharArray());
+        return bare + mark switch { Mark.Comma => ",", Mark.Break => ".", Mark.Question => "?", _ => "" } + closers;
+    }
+
+    private static string Delete(string text, string[] words, float[] probabilities)
+    {
         var drop = new bool[words.Length];
         for (var i = 0; i < words.Length; i++)
         {

@@ -5,6 +5,12 @@ label per token: 1 means cleanup deletes it. Disfluencies are injected so the fl
 kept tokens. Sources: Taskmaster-2 user turns (CC BY 4.0), Disfl-QA (CC BY 4.0) and local docs prose.
 
 usage: gen.py OUT.jsonl N --data DIR [--seed 5] [--docs GLOB ...]
+       gen.py OUT.jsonl N --data DIR --punct STATS.json [--untouched 0.4] [--extra-text TEXT.jsonl ...]
+
+With --punct it writes punctuation examples instead: {"tokens", "punct"}, where punct is the mark that should follow
+each word (0 none, 1 comma, 2 break, 3 question, -100 unscored). Errors are injected into correctly punctuated text:
+false breaks (a period or question mark, next word capitalized) placed where STATS.json says the speech pipeline
+puts them, commas at pauses, and comma splices.
 """
 import argparse, glob, json, random, re, sys
 from pathlib import Path
@@ -16,6 +22,10 @@ ap.add_argument("--data", required=True, type=Path, help="folder with tm2-*.json
 ap.add_argument("--seed", type=int, default=5)
 ap.add_argument("--docs", nargs="*", default=["C:/dev/*/docs/**/*.md", "C:/dev/*/README.md"],
                 help="globs of Markdown prose to use as clean text")
+ap.add_argument("--punct", type=Path, help="false-break statistics (previous and next word counts); selects punctuation mode")
+ap.add_argument("--untouched", type=float, default=0.4, help="share of punctuation examples left without injected errors")
+ap.add_argument("--mix", default="60,25,15", help="weights of false breaks, pause commas and comma splices")
+ap.add_argument("--extra-text", nargs="*", default=[], help="JSONL files with a text field of punctuated prose")
 ARGS = ap.parse_args() if __name__ == "__main__" else None
 DATA = ARGS.data if ARGS else Path(".")
 rng = random.Random(ARGS.seed if ARGS else 5)
@@ -205,7 +215,98 @@ def inject(text):
     return toks, labs
 
 
-if __name__ == "__main__":
+CLOSERS = "\"'”’»)]}"
+MARK_OF = {0: "", 1: ",", 2: ".", 3: "?"}
+
+
+def mark_class(token):
+    bare = token.rstrip(CLOSERS)
+    run = bare[len(bare.rstrip(".,?!;:")):]
+    return 3 if "?" in run else 2 if ("." in run or "!" in run) else 1 if run else 0
+
+
+def set_mark(token, cls):
+    """Replaces a token's trailing mark, keeping closing quotes after it."""
+    stripped = token.rstrip(CLOSERS)
+    closers = token[len(stripped):]
+    return stripped.rstrip(".,?!;:") + MARK_OF[cls] + closers
+
+
+def key(token):
+    return re.sub(r"[^\w]", "", token.lower())
+
+
+def cap(token, upper):
+    if not token[:1].isalpha():
+        return token
+    if not upper and (token == "I" or token.startswith("I'") or any(c.isupper() for c in token[1:])):
+        return token
+    return (token[0].upper() if upper else token[0].lower()) + token[1:]
+
+
+def punctuated(text):
+    """Prose whose sentences end in punctuation, so every gap's label is known."""
+    text = " ".join(text.split())
+    return len(text.split()) >= 4 and text[:1].isupper() and text.rstrip(CLOSERS)[-1:] in ".?!"
+
+
+def punct_example(text, stats, untouched, mix):
+    toks = text.split()
+    labels = [mark_class(t) for t in toks]
+    labels[-1] = -100  # the clip's last mark is never repaired
+    if rng.random() < untouched:
+        return toks, labels
+    prev, nxt = stats["previous"], stats["next"]
+    for _ in range(rng.choice([1, 1, 2, 2, 3])):
+        kind = rng.choices(["false_break", "comma", "splice"], mix)[0]
+        gaps = range(len(toks) - 1)
+        if kind == "false_break":
+            options = [i for i in gaps if mark_class(toks[i]) in (0, 1)]
+            weights = [(nxt.get(key(toks[i + 1]), 0) + 1) * (prev.get(key(toks[i]), 0) + 1) ** 0.5 for i in options]
+            if not options:
+                continue
+            i = rng.choices(options, weights)[0]
+            toks[i] = set_mark(toks[i], 3 if rng.random() < 0.1 else 2)
+            toks[i + 1] = cap(toks[i + 1], True)
+        elif kind == "comma":
+            options = [i for i in gaps if mark_class(toks[i]) == 0]
+            if options:
+                i = rng.choice(options)
+                toks[i] = set_mark(toks[i], 1)
+        else:
+            options = [i for i in gaps if mark_class(toks[i]) == 2]
+            if options:
+                i = rng.choice(options)
+                toks[i] = set_mark(toks[i], 1)
+                toks[i + 1] = cap(toks[i + 1], False)
+    return toks, labels
+
+
+def punct_main():
+    stats = json.load(open(ARGS.punct, encoding="utf-8"))
+    mix = [float(x) for x in ARGS.mix.split(",")]
+    dict_text = [json.loads(l)["text"] for l in open(DATA / "dictation-fluent.jsonl", encoding="utf-8")]
+    turns = []
+    for f in sorted(glob.glob(str(DATA / "tm2-*.json"))):
+        for convo in json.load(open(f, encoding="utf-8")):
+            user = [u["text"].strip() for u in convo["utterances"] if u["speaker"] == "USER" and punctuated(u["text"])]
+            for i in range(0, len(user), 3):
+                turns.append(" ".join(user[i:i + rng.choice([1, 2, 3])]))
+    extra = [json.loads(l)["text"] for path in ARGS.extra_text for l in open(path, encoding="utf-8")]
+    pools = [[t for t in pool if punctuated(t)] for pool in (dict_text, turns, docs(), extra)]
+    print("punct pools", [len(p) for p in pools], file=sys.stderr)
+    weights = [0.35, 0.25, 0.1, 0.3] if pools[3] else [0.5, 0.35, 0.15, 0]
+    with open(ARGS.out, "w", encoding="utf-8") as f:
+        for _ in range(ARGS.count):
+            pool = rng.choices(pools, weights)[0]
+            text = " ".join(rng.choice(pool) for _ in range(rng.choice([1, 1, 2, 3])))
+            toks, labels = punct_example(text, stats, ARGS.untouched, mix)
+            f.write(json.dumps({"tokens": toks, "punct": labels}, ensure_ascii=False) + "\n")
+
+
+if __name__ == "__main__" and ARGS.punct:
+    punct_main()
+elif __name__ == "__main__":
     out_path, count = ARGS.out, ARGS.count
     tm, dq, dc = taskmaster(), disflqa(), docs()
     dict_text = [json.loads(l)["text"] for l in open(DATA / "dictation-fluent.jsonl", encoding="utf-8")]

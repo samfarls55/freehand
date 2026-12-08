@@ -36,6 +36,20 @@ public sealed class CleanupTaggerTests
     }
 
     [Fact]
+    public void Mark_probabilities_match_the_reference_model()
+    {
+        CleanupTagger.Bundled.HasPunctuation.ShouldBe(Vectors.All(v => v.TryGetProperty("marks", out _)));
+        foreach (var vector in Vectors.Where(v => v.TryGetProperty("marks", out _)))
+        {
+            var words = vector.GetProperty("text").GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var expected = vector.GetProperty("marks").EnumerateArray().SelectMany(row => row.EnumerateArray().Select(p => p.GetSingle())).ToArray();
+            var actual = CleanupTagger.Bundled.Predict(words).Marks;
+            for (var i = 0; i < expected.Length; i++)
+                Math.Abs(actual[i] - expected[i]).ShouldBeLessThan(2e-3f, $"{words[i / 4]} mark {i % 4} in: {string.Join(' ', words)}");
+        }
+    }
+
+    [Fact]
     public void Tagger_then_rules_match_the_reference_pipeline()
     {
         using var vectors = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "cleanup-pipeline-vectors.json")));
