@@ -34,6 +34,8 @@ internal sealed record BenchmarkOptions(string TestSet, string Output)
     public RunConditions? Conditions { get; init; }
     /// <summary>An earlier benchmark report to compare this run with.</summary>
     public string? Baseline { get; init; }
+    /// <summary>Scores punctuation of raw and final text when given. It reports and never gates.</summary>
+    public IPunctuationScorer? Punctuation { get; init; }
 }
 
 /// <summary>The exit code, and the report path unless the run was refused before it started.</summary>
@@ -107,6 +109,7 @@ internal static class Benchmark
         speech.SetIdleTimeout(Timeout.InfiniteTimeSpan);
         using var gpu = Performance.CreateGpuMemoryReader(Path.GetDirectoryName(app)!);
         var scorer = new FrozenScorer(python, Path.Combine(AppContext.BaseDirectory, "score_reports.py"), run, includeText);
+        var punctuation = new FrozenPunctuationScorer(python, Path.Combine(AppContext.BaseDirectory, "score_punctuation.py"), run, includeText);
         var options = new BenchmarkOptions(testSet, run)
         {
             Split = split, IncludeText = includeText, CompletionTimeout = TimeSpan.FromSeconds(timeoutSeconds),
@@ -117,6 +120,7 @@ internal static class Benchmark
             GpuModel = manifest.UsesGpu,
             MaxSegmentSeconds = segmentSeconds,
             Dictionary = dictionary,
+            Punctuation = punctuation,
             Memory = new ProcessMemoryProbe(() => speech.WorkerId, gpu),
         };
         return (await RunAsync(options, speech, scorer, Console.Out).ConfigureAwait(false)).ExitCode;
@@ -161,7 +165,7 @@ internal static class Benchmark
         var initialLoadMilliseconds = Stopwatch.GetElapsedTime(loadStarted).TotalMilliseconds;
 
         var failures = new List<string>();
-        var accuracy = await AccuracyAsync(clips, speech, scorer, options, dictionary, failures, cancellationToken).ConfigureAwait(false);
+        var (accuracy, punctuation) = await AccuracyAsync(clips, speech, scorer, options, dictionary, failures, cancellationToken).ConfigureAwait(false);
         var (latency, latencyTrials) = await Performance.LatencyAsync(
             clips.Zip(accuracy.Clips, (clip, result) => (clip, result.AudioSeconds)).ToArray(), speech, options, dictionary, failures).ConfigureAwait(false);
         var performance = new PerformancePhase(options.RecordingSpeed ? "recording-speed replay" : "accelerated replay", options.FullLatency,
@@ -173,7 +177,7 @@ internal static class Benchmark
             manifestFiles, options.Speech, options.MaxSegmentSeconds, initialLoadMilliseconds,
             accuracy, gates, failures.ToArray(), passed)
         {
-            Conditions = options.Conditions, Performance = performance, Warnings = Performance.Warnings(performance),
+            Conditions = options.Conditions, Performance = performance, Warnings = Performance.Warnings(performance), Punctuation = punctuation,
             Dictionary = options.Dictionary is null ? null : new DictionaryUsed(options.Dictionary, Sha256(options.Dictionary), dictionary.Count),
         };
         if (earlier is not null)
@@ -185,7 +189,7 @@ internal static class Benchmark
         return new BenchmarkOutcome(passed ? 0 : 1, reportPath);
     }
 
-    private static async Task<AccuracyPhase> AccuracyAsync(Clip[] clips, ISpeechSession speech, IContentScorer scorer,
+    private static async Task<(AccuracyPhase, PunctuationPhase?)> AccuracyAsync(Clip[] clips, ISpeechSession speech, IContentScorer scorer,
         BenchmarkOptions options, IReadOnlyList<DictionaryEntry> dictionary, List<string> failures, CancellationToken cancellationToken)
     {
         var replays = new List<(Clip Clip, double AudioSeconds, Replay Replay)>();
@@ -197,6 +201,17 @@ internal static class Benchmark
             if (IsSilence(clip) && replay.Final.Length > 0) failures.Add(clip.Id + ": silence produced text");
             replays.Add((clip, samples.Length / 16000d, replay));
         }
+        if (options.IncludeText)
+            await File.WriteAllLinesAsync(Path.Combine(options.Output, "pieces.jsonl"), replays.Select(item => JsonSerializer.Serialize(
+                new PieceCacheLine(item.Clip.Id, item.AudioSeconds, item.Replay.Pieces.Select(piece => new PieceText(piece.Text, piece.IsBridge)).ToArray(),
+                    item.Replay.Raw, item.Replay.Final), EvaluationJsonContext.Default.PieceCacheLine)), cancellationToken).ConfigureAwait(false);
+        return await ScoreAsync(replays, scorer, options, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Scores replayed clips for words and punctuation. Silence clips are left out of both.</summary>
+    internal static async Task<(AccuracyPhase, PunctuationPhase?)> ScoreAsync(IReadOnlyList<(Clip Clip, double AudioSeconds, Replay Replay)> replays,
+        IContentScorer scorer, BenchmarkOptions options, CancellationToken cancellationToken)
+    {
         var spoken = replays.Where(item => !IsSilence(item.Clip)).ToArray();
         var raw = await scorer.ScoreAsync("raw", spoken.Select(item => (item.Clip.Reference, item.Replay.Raw)).ToArray(), cancellationToken).ConfigureAwait(false);
         var final = await scorer.ScoreAsync("final", spoken.Select(item => (Wanted(item.Clip), item.Replay.Final)).ToArray(), cancellationToken).ConfigureAwait(false);
@@ -217,11 +232,18 @@ internal static class Benchmark
                 FinalText = options.IncludeText ? item.Replay.Final : null,
             };
         }).ToArray();
-        return new AccuracyPhase(final.Metric, final.Provenance, "accelerated accuracy replay",
-            Summarize("overall", scored.Select(item => (item.Final, item.Raw)).ToArray()), categories, results);
+        var punctuation = options.Punctuation is null ? null : await Punctuation.ScoreAsync(options.Punctuation,
+            spoken.Select(item => (item.Clip.Id, item.Clip.Reference, Wanted(item.Clip), item.Replay.Raw, item.Replay.Final, item.AudioSeconds)).ToArray(),
+            cancellationToken).ConfigureAwait(false);
+        return (new AccuracyPhase(final.Metric, final.Provenance, "accelerated accuracy replay",
+            Summarize("overall", scored.Select(item => (item.Final, item.Raw)).ToArray()), categories, results), punctuation);
     }
 
-    internal sealed record Replay(string Raw, string Final, int Deliveries, double? CompleteMilliseconds, string? Failure);
+    internal sealed record Replay(string Raw, string Final, int Deliveries, double? CompleteMilliseconds, string? Failure)
+    {
+        /// <summary>What the speech model returned for each piece, before the pieces were joined.</summary>
+        public IReadOnlyList<(string Text, bool IsBridge)> Pieces { get; init; } = [];
+    }
 
     /// <summary>Replays one recording through a fresh engine: scripted key press, replayed capture, key release, counted delivery.</summary>
     internal static async Task<Replay> ReplayAsync(float[] samples, ISpeechSession speech, bool realtime, BenchmarkOptions options,
@@ -230,13 +252,14 @@ internal static class Benchmark
         var observed = new ObservedTranscriber(speech);
         // The engine's own transcript before correction: it calls the model for bridges between segments too.
         var raw = string.Empty;
+        IReadOnlyList<(string Text, bool IsBridge)> pieces = [];
         var key = new ScriptedKey();
         var capture = new ReplayCapture(samples, realtime);
         var injector = new CountingInjector();
         var completed = new TaskCompletionSource<DictationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var engine = new DictationEngine(capture, key, observed, injector, () => dictionary,
             options: new DictationOptions { MaxSegmentSeconds = options.MaxSegmentSeconds },
-            recorded: (_, _, _, speechText, _) => raw = speechText);
+            recorded: (_, _, _, speechText, _) => raw = speechText) { PiecesDecoded = decoded => pieces = decoded };
         engine.Completed += (_, result) => completed.TrySetResult(result);
         key.Press();
         await capture.Ready.Task.WaitAsync(TimeSpan.FromMinutes(11)).ConfigureAwait(false);
@@ -244,7 +267,7 @@ internal static class Benchmark
         var (result, failure) = await Program.WaitForCompletionAsync(engine, completed.Task, options.CompletionTimeout).ConfigureAwait(false);
         if (failure is null && result is not null && injector.Count != 1) failure = "wrong delivery count";
         return new Replay(raw, result?.Text ?? string.Empty, injector.Count,
-            result?.ProcessingTime.TotalMilliseconds, failure);
+            result?.ProcessingTime.TotalMilliseconds, failure) { Pieces = pieces };
     }
 
     private static CategoryAccuracy Summarize(string category, (WordScore Final, WordScore Raw)[] scores)
@@ -254,8 +277,8 @@ internal static class Benchmark
             final.Accuracy >= AccuracyTarget);
     }
 
-    private static bool IsSilence(Clip clip) => string.IsNullOrWhiteSpace(clip.Reference);
-    private static string Wanted(Clip clip) => clip.CleanedReference ?? clip.Reference;
+    internal static bool IsSilence(Clip clip) => string.IsNullOrWhiteSpace(clip.Reference);
+    internal static string Wanted(Clip clip) => clip.CleanedReference ?? clip.Reference;
     private static string Category(Clip clip) => clip.Category ?? "uncategorized";
 
     private static Split ParseSplit(string value) => value switch
@@ -286,6 +309,7 @@ internal static class Benchmark
         var silence = accuracy.Clips.Where(clip => clip.Final is null).ToArray();
         table.AppendLine(CultureInfo.InvariantCulture,
             $"silence          {silence.Length,5} clips, {silence.Count(clip => clip.Deliveries > 0)} produced text");
+        if (report.Punctuation is not null) table.Append(Punctuation.Table(report.Punctuation));
         table.Append(Performance.Table(report.Performance));
         foreach (var warning in report.Warnings) table.AppendLine("Warning: " + warning);
         foreach (var gate in report.Gates)
@@ -356,6 +380,10 @@ internal sealed class FrozenScorer(string python, string script, string director
     }
 }
 
+/// <summary>One clip of the piece cache: what the speech model returned for every piece, and the texts made from them.</summary>
+internal sealed record PieceCacheLine(string Id, double AudioSeconds, PieceText[] Pieces, string Raw, string Final);
+internal sealed record PieceText(string Text, bool IsBridge);
+
 internal sealed record SpeechBuild(string Executable, string ExecutableSha256, string ModelDirectory);
 internal sealed record ManifestFile(string Path, string Sha256);
 internal sealed record DictionaryUsed(string Path, string Sha256, int Entries);
@@ -385,4 +413,6 @@ internal sealed record BenchmarkReport(DateTimeOffset At, string Split, string T
     public required PerformancePhase Performance { get; init; }
     /// <summary>What deserves a look but does not gate the run.</summary>
     public string[] Warnings { get; init; } = [];
+    /// <summary>Punctuation of raw and final text. Reported only.</summary>
+    public PunctuationPhase? Punctuation { get; init; }
 }

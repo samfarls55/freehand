@@ -135,6 +135,8 @@ public sealed class DictationEngine : IAsyncDisposable
     public bool HasPendingAudio => State is not DictationState.Idle and not DictationState.Stopping;
     /// <summary>Fires once after the single delivery attempt.</summary>
     public event EventHandler<DictationResult>? Completed;
+    /// <summary>Receives what the speech model returned for each piece, in order, before the pieces are joined. Only the evaluator sets it.</summary>
+    internal Action<IReadOnlyList<(string Text, bool IsBridge)>>? PiecesDecoded { get; init; }
     /// <summary>State or level changed on a background thread.</summary>
     public event EventHandler? Changed;
     /// <summary>Connects the dictation flow to its platform interfaces.</summary>
@@ -305,6 +307,7 @@ public sealed class DictationEngine : IAsyncDisposable
             var text = await _speech.TranscribeAsync(SpeechPauses.ShortenPauses(piece.Audio), bias, cancellationToken).ConfigureAwait(false);
             texts.Add((text, piece.IsBridge));
         }
+        PiecesDecoded?.Invoke(texts);
         return SpeechPauses.Join(texts);
     }
     private async Task StopAtLimitAsync(CancellationToken token)

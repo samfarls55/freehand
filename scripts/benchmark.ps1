@@ -101,6 +101,8 @@ if (-not (Test-Path -LiteralPath $python) -or -not (Test-Path -LiteralPath $stam
 }
 & $python (Join-Path $evaluation 'score_reports.py') --selftest | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'The frozen scorer self-test failed.' }
+& $python (Join-Path $evaluation 'score_punctuation.py') --selftest | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'The punctuation scorer self-test failed.' }
 
 $arguments = @((Join-Path $evaluation 'bin/Release/net10.0/Freehand.Evaluation.dll'), 'benchmark',
     '--app', (Resolve-Path -LiteralPath $App).Path, '--model', $model, '--python', $python,
