@@ -15,3 +15,11 @@ _Avoid_: Literal span, replacement range
 **Placeholder**:
 The word that stands in for a protected range while cleanup runs, so cleanup can't change or delete it.
 _Avoid_: Mask, token
+
+**Punctuation repair**:
+The cleanup step that changes a word's following mark (none, comma, sentence break, question mark) where the cleanup model is confident the speech model got it wrong.
+_Avoid_: Punctuation fix, re-punctuation
+
+**False break**:
+A sentence break (period, `?` or `!`) where the speaker didn't end a sentence, usually at a pause or a segment cut.
+_Avoid_: Spurious period

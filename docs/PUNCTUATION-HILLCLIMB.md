@@ -294,6 +294,56 @@ latency and memory gates: run `benchmark.ps1 -Candidate qwen3-asr-1.7b-q4` on th
 **Done when** the candidate is adopted or rejected by the conditions in step 6, the results are recorded here,
 and Sam has the report.
 
+## Results
+
+Phase 6, December 8, 2026. Baseline: `8afda85`, text stages as on `main`. Candidate: `76709f7`, the i5 punctuation
+head with repair at `T` = 0.90; speech settings unchanged. Phases 4 and 5 kept nothing else.
+
+| Set | Run | PES | False breaks /100 | Missed breaks /100 | Final word accuracy | Clips of 10 s or more with a false break |
+|---|---|---:|---:|---:|---:|---:|
+| Earnings-22 held-out (150 clips) | baseline | 10.51 | 1.87 | 1.02 | 85.20% | 76.7% |
+| | candidate | 10.37 | 1.70 | 1.11 | 85.25% | 73.3% |
+| Earnings-22 tuning (298 clips, replay) | baseline | 11.98 | 2.15 | 1.18 | 86.32% | 79.5% |
+| | candidate | 11.62 | 1.92 | 1.24 | 86.43% | 77.1% |
+| Own-voice tuning (119 clips) | baseline | 3.97 | 0.69 | 0.39 | 95.66% | 60.0% of 10 |
+| | candidate | 3.97 | 0.69 | 0.39 | 95.66% | 60.0% of 10 |
+| Own-voice held-out | – | not built: `%LOCALAPPDATA%\Freehand\tuning` holds 0 recordings, 40 needed | | | | |
+
+One held-out clip, `e22-4351517-0087`, fails in both runs with the native error of #70 and scores as empty.
+
+**Bootstrap, Earnings-22 held-out** (paired by clip, 10,000 resamples, seed 20261030):
+
+| Metric | Baseline errors | Candidate errors | Relative reduction | 95% interval, per 100 words | Excludes zero |
+|---|---:|---:|---:|---|---|
+| Punctuation (PES numerator) | 1,246.5 | 1,230.5 | 1.3% | −0.07 to +0.35 | no |
+| Words | 1,789 | 1,783 | 0.3% | −0.03 to +0.13 | no |
+
+**Adoption: rejected.** The first condition fails: the interval for the PES reduction on Earnings-22 held-out
+includes zero. No own-voice result can change that, and the own-voice held-out set can't be built yet.
+
+**Against the goal:**
+
+- Own voice: not measured. On the own-voice tuning set the candidate changes nothing: PES, false breaks and the
+  share of long clips with a false break are the same as the baseline's.
+- Public sets: false breaks fall 9% on Earnings-22 held-out (1.87 to 1.70 per 100) and 11% on tuning, against a
+  goal of 50%.
+- Limits: all held. Missed breaks rise 0.09 per 100 (held-out) and 0.06 (tuning), under 0.25. Word accuracy rises
+  on every set. Memory passes (596 MB of 700). The 10-second latency gate fails for both baseline and candidate
+  (506 ms against 500, the same in the same session), the run-to-run margin
+  [ACCURACY-HILLCLIMB.md](ACCURACY-HILLCLIMB.md) records.
+
+**What the climb learned:**
+
+- The text-only head is capped by its frozen encoder: data mix, untouched share, real pairs and `T` all moved PES
+  by under 1%. Training the encoder too cut tuning PES 4.7% (i10) but moved deletion; holding deletion still
+  while training the encoder is the open lever.
+- 383 of the baseline's 512 raw false breaks sit at the 8-second segment cuts. The context prompt barely moved
+  them and adds a native failure (#70); bridges remain essential.
+- Shorter kept pauses (0.2 s) helped Earnings-22 but hurt Sam's own-voice tuning set and made a silence clip
+  produce text.
+- On held-out the repair lowercases an initial after a removed break ("J. P. Morgan" became "J p. Morgan"), and
+  changed punctuation can keep a filler the baseline deleted ("credit card I mean, would").
+
 ## Log
 
 Add a row per baseline, iteration, freeze and held-out run. PES and the per-100 rates are on the tuning split
@@ -319,3 +369,5 @@ unless the change column says otherwise.
 | 16 | 2026-12-08 | 5 | s3: bridges off. Replay of the baseline piece cache without its bridge pieces (segments decode the same either way without the context prompt), i5 at `T` = 0.90. Gates not run: discarded on PES | Earnings-22 tuning | 15.071 | 3.139 | 1.204 | 86.45% | no |
 | 17 | 2026-12-08 | 5 | s2: pause length, a new decode per value (`DATA/runs/e22-tuning-pause{10,15,20,35}`), i5 at `T` = 0.90. PES at 10/15/20/35 frames: 11.449, 11.534, 11.501, 11.538; word accuracy 86.48, 86.36, 86.42, 86.39%. A second decode at 25 frames matches the baseline cache on all 298 clips (11.623), so decodes are deterministic and the differences are real. 10 frames (shown) passes the keep rule on Earnings-22, but its gate run on the own-voice tuning set fails where the baseline's passes: `silence-03` produces text. It also scores worse there (final PES 4.12 against 3.97, false breaks 0.74 against 0.69 per 100; raw 4.76 against 4.39). 10 s latency p95 + reserve is 510 ms against the baseline's 506 ms in the same session: both fail the 500 ms gate, the known run-to-run margin. Memory passes (596 MB). 20 frames falls 1.05% but loses word accuracy. Pauses stay 25 frames | Earnings-22 tuning | 11.449 | 1.864 | 1.233 | 86.48% | no |
 | 18 | 2026-12-08 | 6 | Freeze. Candidate: commit `76709f7` (i5 punctuation head, repair at `T` = 0.90). `cleanup-tagger.bin` SHA-256 `015215f451e5a953139670806d5a2d43ea412fb1c80843f2ca1f18c6daf0e121`. Speech settings as on `main`: Qwen3-ASR 1.7B Q4, pauses kept at 25 frames, bridges on, no context prompt. Word scorer `score_reports.py` SHA-256 `99d9a2694f1308b0ace16282268dc5f9a73a5bffd0c853fee19f07fd982f7235`; punctuation scorer `score_punctuation.py` SHA-256 `33b68fbeb001d59ed9b052953e61eec071d8786521906a266e5c2fb6ebfe4793`. Baseline: `8afda85` (text stages as on `main`) | – | – | – | – | – | – |
+| 19 | 2026-12-08 | 6 | Public held-out, baseline `8afda85` (one run). `e22-4351517-0087` fails (#70) | Earnings-22 held-out | 10.51 | 1.87 | 1.02 | 85.20% | – |
+| 20 | 2026-12-08 | 6 | Public held-out, candidate `76709f7` (one run). Bootstrap PES reduction 1.3%, 95% interval −0.07 to +0.35 per 100 words: includes zero, so the candidate is rejected. Own-voice set not built: 0 recordings of the 40 needed. See [Results](#results) | Earnings-22 held-out | 10.37 | 1.70 | 1.11 | 85.25% | rejected |
