@@ -1,7 +1,8 @@
 # Transcript cleanup
 
-Freehand tidies each transcript in two passes, in the app process, after dictionary
-correction and number formatting and before the single text insertion:
+Cleanup is the last step of transcript finishing (`src/Freehand.Core/TranscriptFinishing.cs`),
+which runs dictionary correction, number formatting and then cleanup, in the app process,
+before the single text insertion. Cleanup tidies the transcript in two passes:
 
 1. `src/Freehand.Core/CleanupTagger.cs` runs a small ELECTRA model (14M parameters,
    27 MB fp16, embedded in Freehand.Core) that marks the words cleanup can delete. A
@@ -56,4 +57,5 @@ The model is trained and exported by the scripts in `work/lean/tagger` (git-igno
 `tests/Freehand.Core.Tests/cleanup-tagger-vectors.json`, which checks the C# tokenizer and
 forward pass against PyTorch. `cleanup-pipeline-vectors.json` holds the reference output of
 model plus rules on the synthetic cleanup sets; regenerate it with `tag_eval.py` after
-changing either.
+changing either. `TranscriptFinishingTests` covers how correction, number formatting and
+cleanup combine.

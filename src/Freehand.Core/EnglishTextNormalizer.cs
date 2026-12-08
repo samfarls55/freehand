@@ -26,19 +26,15 @@ internal static partial class EnglishTextNormalizer
     [GeneratedRegex(@"(?<![\p{L}\p{N}_])\d[\d,._]*(?:(?:[ \t]+|['’])[.,]?\d[\d,._]*)+(?:[ \t]+(?:" + Unit + @"))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
     private static partial Regex NumericFragments();
 
-    internal static string Normalize(string text, IReadOnlyList<CorrectionRange> protectedRanges, IReadOnlyList<DictionaryEntry>? entries = null) =>
-        NormalizeWithProtectedRanges(text, protectedRanges, entries).Text;
+    internal static string Normalize(string text, IReadOnlyList<CorrectionRange> protectedRanges) =>
+        NormalizeWithProtectedRanges(text, protectedRanges).Text;
 
     /// <summary>Keeps literal correction offsets aligned when preceding numbers change length.</summary>
     internal static (string Text, IReadOnlyList<CorrectionRange> ProtectedRanges) NormalizeWithProtectedRanges(
-        string text, IReadOnlyList<CorrectionRange> protectedRanges, IReadOnlyList<DictionaryEntry>? entries = null)
+        string text, IReadOnlyList<CorrectionRange> protectedRanges)
     {
         // Ranges track the final literal characters even after correction cascades.
         var spans = protectedRanges.ToList();
-        foreach (var entry in entries ?? [])
-            if (entry.IsEnabled && entry.Kind == EntryKind.Term && entry.Write.Length > 0)
-                for (var at = text.IndexOf(entry.Write, StringComparison.OrdinalIgnoreCase); at >= 0; at = text.IndexOf(entry.Write, at + entry.Write.Length, StringComparison.OrdinalIgnoreCase))
-                    spans.Add(new CorrectionRange(at, entry.Write.Length));
         try
         {
             foreach (Match token in Tokens().Matches(text))
