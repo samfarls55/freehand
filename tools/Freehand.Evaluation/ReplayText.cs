@@ -44,7 +44,7 @@ internal static class ReplayText
             clips = Program.ReadManifest(document.RootElement, testSet);
         var lines = (await File.ReadAllLinesAsync(pieces).ConfigureAwait(false))
             .Where(line => line.Length > 0)
-            .Select(line => JsonSerializer.Deserialize(line, EvaluationJsonContext.Default.PieceCacheLine)!)
+            .Select(line => JsonSerializer.Deserialize(line, PieceCacheJsonContext.Default.PieceCacheLine)!)
             .ToDictionary(line => line.Id, StringComparer.Ordinal);
         var missing = clips.Where(clip => !lines.ContainsKey(clip.Id)).Select(clip => clip.Id).ToArray();
         if (missing.Length > 0) throw new InvalidDataException("The piece cache has no line for " + string.Join(", ", missing.Take(5)));

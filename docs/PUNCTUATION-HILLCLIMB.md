@@ -120,6 +120,32 @@ manifest format, `{"clips": [{"id", "audioPath", "reference", "sha256", "categor
 **Done when** `benchmark.ps1 -Candidate qwen3-asr-1.7b-q4 -TestSet DATA/earnings22 -AccuracyOnly` completes on the
 tuning split with zero clip failures, no call appears in both splits, and the Data section is filled in.
 
+## Data
+
+Built December 8, 2026, under `DATA` (`C:/dev/wispr_flow_clone/artifacts/punctuation/`) by the scripts in
+`tools/Freehand.Punctuation/`. Clips are 16 kHz mono PCM16 WAV.
+
+| Set | Source and revision | License | Split | Clips | Calls or speakers | Hours | Manifest SHA-256 |
+|---|---|---|---|---:|---:|---:|---|
+| Earnings-22 | `distil-whisper/earnings22` `0a034f9ed86d33a3859d9025d3e621cf243773ab`, configs `chunked` (text and timestamps) and `full` (call audio) | CC BY-SA 4.0, scoring only | tuning | 298 | 75 calls | 2.948 | `ce8e5f2bf59345bb04316404dad9d1c98456f70200eb06cd2c531b11ca7a734a` |
+| | | | held-out | 150 | 50 calls | 1.476 | `63afaa2d2696328b07ccddbba7a48f9a6a8899396e3425f8ece2ae7a2090b38c` |
+| VoxPopuli English | `facebook/voxpopuli` `42f01879c780b4a2e90ec0b4f616c2ece526e4f1`, `en/train` shards 0 and 1 | CC0, plus the European Parliament's legal notice | training | 6,629 | 458 speakers | 20.395 | `11fb65c09f56ab517c37b8da371415bb0dbccec322eede834e62c151a984e1de` |
+| SponSpeech | Not built: `storage.googleapis.com/sponspeech/sponspeech.tar.gz`, the only download the repository names, returns 403, and the repository states no terms for the data | – | – | – | – | – | – |
+
+- **Earnings-22.** The chunked transcripts carry punctuation and capitals (checked on 20 rows, all punctuated and
+  capitalized). A clip is consecutive chunks of one call, 10 to 60 seconds, starting after a chunk that ends a
+  sentence and ending on `.` or `?`, sliced from the full call audio so the pauses between chunks stay in. The
+  padded chunk edges are trimmed where they overlap a neighbouring chunk. A gap over 3 seconds ends a clip.
+  Chunks with a tag (`<inaudible>`, `<crosstalk>`, `<laugh>`) or a trail-off (`…`) have no trustworthy
+  reference, so no clip contains one. Calls were split 60/40 with seed `20261208`; no call is in both splits.
+  Clips are picked round-robin across calls. `reference` is the verbatim transcript; `cleanedReference`, which
+  final text is scored against, drops the fillers cleanup deletes (uh, um, uhm, er, ah, hmm, mm) and cut-off words
+  ending in `-`. Calls recorded at 22.05 kHz were resampled with soxr. Two tuning clips,
+  `e22-4463693-0173` and `e22-4470595-0408`, were dropped because the GPU model's native inference fails on them
+  every time (issue #70), leaving 298 tuning clips with 25,576 reference words; held-out holds 12,425.
+- **VoxPopuli.** `raw_text` carries punctuation and capitals (48 of 50 rows punctuated, 50 of 50 capitalized).
+  Gold transcripts only, segments of 3 seconds or more, shuffled with seed `20261208`, about 20 hours.
+
 ## Phase 2: the scorecard
 
 1. Add `tools/Freehand.Evaluation/score_punctuation.py` with metric name `freehand-punctuation-en-v1`:
@@ -276,3 +302,6 @@ unless the change column says otherwise.
 | # | Date | Phase | Change | Set | PES | False breaks /100 | Missed breaks /100 | Word accuracy | Kept |
 |---:|---|---|---|---|---:|---:|---:|---:|---|
 | 1 | 2026-12-08 | 0 | Setup. Spec issue #62, phases #63 to #69. Scripts moved to `tools/Freehand.CleanupTagger`. Shipped checkpoint: `C:/dev/wispr_flow_clone/work/lean/tagger/models/v2` exports a byte-identical `cleanup-tagger.bin` (SHA-256 `3cf67f1a45338efc6f164b392d72d5872587fca5579ebafc9e7d392ff4c301de`) and the same parity vectors | – | – | – | – | – | – |
+| 2 | 2026-12-08 | 1 | Data. Earnings-22 revision `0a034f9e…73ab`, chunked fields `file_id, segment_id, transcription, start_ts, end_ts` (57,391 chunks, 125 calls); sample row: call 4483589, segment 483, 3089.46–3091.54 s, "But happy with what we've been seeing here." Timestamps exist, so clips span consecutive chunks. VoxPopuli kept. SponSpeech dropped (download 403). See [Data](#data) | – | – | – | – | – | – |
+| 3 | 2026-12-08 | 2 | Scorer frozen: `score_punctuation.py` SHA-256 `33b68fbeb001d59ed9b052953e61eec071d8786521906a266e5c2fb6ebfe4793` (self-test passes, `verify.ps1` passes) | – | – | – | – | – | – |
+| 4 | 2026-12-08 | 3 | Baseline, branch `punctuation-climb` at `49469bd` (text stages as on `main`). Piece cache `DATA/runs/e22-tuning-baseline/pieces.jsonl`; `replay-text` reproduces raw and final text on 298 of 298 clips. Raw text: PES 11.82, 2.00 false and 1.11 missed per 100. Clips of 10 s or more with a false break: 79.5%. Checkpoint passes (2.15 ≥ 0.5) | Earnings-22 tuning | 11.98 | 2.15 | 1.18 | 86.32% | – |

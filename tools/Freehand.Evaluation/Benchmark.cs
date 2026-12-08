@@ -204,7 +204,7 @@ internal static class Benchmark
         if (options.IncludeText)
             await File.WriteAllLinesAsync(Path.Combine(options.Output, "pieces.jsonl"), replays.Select(item => JsonSerializer.Serialize(
                 new PieceCacheLine(item.Clip.Id, item.AudioSeconds, item.Replay.Pieces.Select(piece => new PieceText(piece.Text, piece.IsBridge)).ToArray(),
-                    item.Replay.Raw, item.Replay.Final), EvaluationJsonContext.Default.PieceCacheLine)), cancellationToken).ConfigureAwait(false);
+                    item.Replay.Raw, item.Replay.Final), PieceCacheJsonContext.Default.PieceCacheLine)), cancellationToken).ConfigureAwait(false);
         return await ScoreAsync(replays, scorer, options, cancellationToken).ConfigureAwait(false);
     }
 

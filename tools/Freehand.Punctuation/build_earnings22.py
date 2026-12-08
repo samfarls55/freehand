@@ -40,7 +40,7 @@ def cleaned(reference):
     for tok in reference.split():
         bare = tok.strip(".,?!;:").lower()
         mark = tok[len(tok.rstrip(".,?!;:")):]
-        if bare in FILLERS or (bare.endswith("-") and len(bare) <= 6):
+        if bare in FILLERS or bare.endswith("-"):
             if any(m in mark for m in ENDS) and out:
                 out[-1] = out[-1].rstrip(",;:") + mark[-1]
             if not out or out[-1].endswith(ENDS):
