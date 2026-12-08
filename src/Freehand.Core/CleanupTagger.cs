@@ -329,7 +329,7 @@ public sealed class CleanupTagger
             // The model lowercases, so it reads the acronym "ER" as the filler "er".
             var bare = words[i].Trim(Strip);
             var acronym = bare.Length > 1 && bare.All(char.IsUpper);
-            drop[i] = probabilities[i] >= 0.5f && !acronym && !words[i].Contains("FREEHANDLITERAL", StringComparison.Ordinal);
+            drop[i] = probabilities[i] >= 0.5f && !acronym && !words[i].Contains(TranscriptFinishing.PlaceholderPrefix, StringComparison.Ordinal);
         }
         for (var i = 0; i < words.Length; i++)
         {

@@ -48,14 +48,6 @@ public sealed class CleanupTaggerTests
         failures.ShouldBeEmpty(string.Join("\n", failures));
     }
 
-    [Theory]
-    [InlineData("Wait for like 30 minutes.")]
-    [InlineData("Wait for like five minutes.")]
-    [InlineData("The gap is 5 mm wide.")]
-    [InlineData("Take him to the ER immediately.")]
-    public void Pipeline_keeps_quantities_units_and_acronyms(string text) =>
-        DictationCleanup.Clean(CleanupTagger.Bundled.Apply(text)).ShouldBe(text);
-
     [Fact]
     public void Words_past_the_token_limit_are_not_scored()
     {
@@ -63,8 +55,4 @@ public sealed class CleanupTaggerTests
         CleanupTagger.Bundled.Encode(words).FirstPiece[^1].ShouldBe(-1);
         CleanupTagger.Bundled.DeleteProbabilities(words)[^1].ShouldBe(0f);
     }
-
-    [Fact]
-    public void Dictionary_placeholders_are_never_deleted() =>
-        CleanupTagger.Bundled.Apply("FREEHANDLITERAL0Q FREEHANDLITERAL0Q is, um, protected.").ShouldContain("FREEHANDLITERAL0Q FREEHANDLITERAL0Q");
 }

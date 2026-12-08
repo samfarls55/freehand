@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
-using System.Text;
 using System.Threading.Channels;
 using Freehand.Abstractions;
 using Freehand.Dictionary;
@@ -345,18 +343,9 @@ public sealed class DictationEngine : IAsyncDisposable
         }
         _lifetime.Token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(raw)) { _failed = null; Report(DictationOutcome.EmptySpeech, "No speech was recognized."); return; }
-        var (corrected, applied, protectedRanges) = new DictionaryCorrector(job.Entries).ApplyWithProtectedRanges(raw);
-        (corrected, protectedRanges) = EnglishTextNormalizer.NormalizeWithProtectedRanges(corrected, protectedRanges, job.Entries);
-        var original = job.CleanupEnabled ? corrected : null;
-        var cleanupOutcome = TranscriptCleanupOutcome.Disabled;
-        var cleanupTime = TimeSpan.Zero;
-        if (job.CleanupEnabled)
-        {
-            var cleanupAt = Stopwatch.GetTimestamp();
-            (corrected, cleanupOutcome) = CleanUp(corrected, protectedRanges);
-            cleanupTime = Stopwatch.GetElapsedTime(cleanupAt);
-            if (cleanupOutcome == TranscriptCleanupOutcome.Rejected) _log?.Write(job.Id, "cleanup-rejected");
-        }
+        var finished = TranscriptFinishing.Finish(raw, job.Entries, job.CleanupEnabled);
+        if (finished.CleanupOutcome == TranscriptCleanupOutcome.Rejected) _log?.Write(job.Id, "cleanup-rejected");
+        var text = finished.Text;
         _lifetime.Token.ThrowIfCancellationRequested();
         var transcriptTime = Stopwatch.GetElapsedTime(_releasedAt);
         _log?.Write(job.Id, "transcript-ready", transcriptTime);
@@ -375,8 +364,8 @@ public sealed class DictationEngine : IAsyncDisposable
                     _lifetime.Token.ThrowIfCancellationRequested();
                     // Separate consecutive dictations at delivery. Keep the transcript
                     // and any literal whitespace supplied by dictionary corrections intact.
-                    var insertionText = corrected.Length > 0 && !char.IsWhiteSpace(corrected[^1])
-                        ? corrected + " " : corrected;
+                    var insertionText = text.Length > 0 && !char.IsWhiteSpace(text[^1])
+                        ? text + " " : text;
                     var paused = _hotkey is ITextDeliveryHotkeySource deliveryKey
                         && await deliveryKey.TryPauseForDeliveryAsync(_lifetime.Token).ConfigureAwait(false);
                     try
@@ -397,9 +386,9 @@ public sealed class DictationEngine : IAsyncDisposable
             }
         }
         _failed = null;
-        var result = new DictationResult(_clock.Now, TimeSpan.FromSeconds((double)job.SampleCount / AudioChunk.SampleRate), Stopwatch.GetElapsedTime(_releasedAt), corrected, applied)
+        var result = new DictationResult(_clock.Now, TimeSpan.FromSeconds((double)job.SampleCount / AudioChunk.SampleRate), Stopwatch.GetElapsedTime(_releasedAt), text, finished.Corrections)
             { JobId = job.Id, Delivery = delivery, FirstInsertionTime = firstInsertion, TranscriptTime = transcriptTime,
-                OriginalText = original, CleanupOutcome = cleanupOutcome, CleanupTime = cleanupTime };
+                OriginalText = finished.OriginalText, CleanupOutcome = finished.CleanupOutcome, CleanupTime = finished.CleanupTime };
         LastResult = result;
         if (!hotkeyRestored) Report(DictationOutcome.CaptureFailure, "The dictation key could not start. Choose Retry in Freehand.");
         else Report(delivery is DeliveryOutcome.Delivered or DeliveryOutcome.Disabled ? DictationOutcome.Success : DictationOutcome.DeliveryFailure,
@@ -407,40 +396,9 @@ public sealed class DictationEngine : IAsyncDisposable
                 DeliveryOutcome.TargetChanged => "Focus changed. Copy the transcript to your original application.",
                 _ => "Delivery may be incomplete. Check the target and copy the text. It will not be sent again automatically." });
         _log?.Write(job.Id, "finished-" + delivery, result.ProcessingTime);
-        _recorded?.Invoke(job.Id, result.At, job.Audio, raw, corrected);
+        _recorded?.Invoke(job.Id, result.At, job.Audio, raw, text);
         Completed?.Invoke(this, result);
     }
-    /// <summary>Applies <see cref="CleanupTagger"/> and then <see cref="DictationCleanup"/> without touching dictionary replacements.</summary>
-    /// <remarks>
-    /// Each replacement is hidden behind one placeholder word, so cleanup sees ordinary text.
-    /// Cleanup is rejected unless every placeholder survives exactly once, in order.
-    /// </remarks>
-    private static (string Text, TranscriptCleanupOutcome Outcome) CleanUp(string original, IReadOnlyList<CorrectionRange> protectedRanges)
-    {
-        if (string.IsNullOrWhiteSpace(original)) return (original, TranscriptCleanupOutcome.Unchanged);
-        var masked = new StringBuilder(original.Length);
-        var at = 0;
-        for (var i = 0; i < protectedRanges.Count; i++)
-        {
-            masked.Append(original, at, protectedRanges[i].Start - at).Append(Placeholder(i));
-            at = protectedRanges[i].Start + protectedRanges[i].Length;
-        }
-        var cleaned = DictationCleanup.Clean(CleanupTagger.Bundled.Apply(masked.Append(original, at, original.Length - at).ToString()));
-        var restored = new StringBuilder(cleaned.Length);
-        at = 0;
-        for (var i = 0; i < protectedRanges.Count; i++)
-        {
-            var placeholder = Placeholder(i);
-            var found = cleaned.IndexOf(placeholder, at, StringComparison.Ordinal);
-            if (found < 0 || cleaned.IndexOf(placeholder, found + placeholder.Length, StringComparison.Ordinal) >= 0)
-                return (original, TranscriptCleanupOutcome.Rejected);
-            restored.Append(cleaned, at, found - at).Append(original, protectedRanges[i].Start, protectedRanges[i].Length);
-            at = found + placeholder.Length;
-        }
-        var text = restored.Append(cleaned, at, cleaned.Length - at).ToString();
-        return (text, text == original ? TranscriptCleanupOutcome.Unchanged : TranscriptCleanupOutcome.Applied);
-    }
-    private static string Placeholder(int index) => "FREEHANDLITERAL" + index.ToString(CultureInfo.InvariantCulture) + "Q";
     /// <summary>Retries the retained recording with its original job ID.</summary>
     public void Retry()
     {

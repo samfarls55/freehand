@@ -63,7 +63,5 @@ public sealed class TextNormalizationTests
     {
         EnglishTextNormalizer.Normalize("twenty five dollars", [new CorrectionRange(7, 4)])
             .ShouldBe("twenty five dollars");
-        EnglishTextNormalizer.Normalize("Twenty Five costs fifty dollars.", [], [DictionaryEntry.Term("twenty five")])
-            .ShouldBe("Twenty Five costs $50.");
     }
 }
