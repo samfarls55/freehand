@@ -70,7 +70,9 @@ the pause on each side. Without that, a thinking pause left the bridge only a fr
 the last word, and it could not read through. Where
 it reads straight through the cut, the period ending
 the earlier piece is dropped. A period the words around it rule out, after "to" or "the",
-or before a short clause starting "when" or "because", is dropped wherever it falls. Release
+or before a short clause starting "when" or "because", is dropped wherever it falls. The GPU
+model writes a comma at a pause between sentences. A comma between two clauses that each open
+with a subject pronoun ("filling it in, I just said") becomes a period. Release
 drains capture and finishes the tail before correcting and inserting the whole transcript.
 One retained recording supports retry without repeating delivery.
 

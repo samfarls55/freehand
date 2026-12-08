@@ -11,11 +11,12 @@ internal readonly record struct SpeechPiece(ReadOnlyMemory<float> Audio, bool Is
 /// a segment, as the end of a sentence and write a period there: "we had decided to. Keep the doors".
 /// </summary>
 /// <remarks>
-/// Three measures. Long pauses are shortened before the model hears them, so punctuation follows the
+/// Four measures. Long pauses are shortened before the model hears them, so punctuation follows the
 /// words. Each segment cut also gets a bridge: the speech on both sides of the cut, decoded as one
 /// piece. Where the bridge reads straight through the cut, with no punctuation, the period the model
 /// wrote at the end of the earlier segment is dropped. Last, a period the words around it rule out,
-/// such as one after "to" or before "when", is dropped wherever it falls.
+/// such as one after "to" or before "when", is dropped wherever it falls, and a comma joining two sentences becomes a
+/// period.
 /// </remarks>
 internal static class SpeechPauses
 {
@@ -139,8 +140,47 @@ internal static class SpeechPauses
             var keepCapital = first == "I" || first.StartsWith("I'", StringComparison.Ordinal) || first.Skip(1).Any(char.IsUpper);
             if (!keepCapital) words[i + 1] = char.ToLowerInvariant(next[0]) + next[1..];
         }
+        var clause = 0;
+        for (var i = 0; i + 3 < words.Length; i++)
+        {
+            if (i > 0 && words[i - 1].Length > 0 && ".,!?;:".Contains(words[i - 1][^1])) clause = i;
+            if (!words[i].EndsWith(',') || !Splices(words.AsSpan(clause, i + 1 - clause), words.AsSpan(i + 1, 3))) continue;
+            words[i] = words[i][..^1] + ".";
+            words[i + 1] = char.ToUpperInvariant(words[i + 1][0]) + words[i + 1][1..];
+        }
         return string.Join(' ', words);
     }
+
+    // The GPU model writes a comma where the speaker pauses between two sentences: "it doesn't do a good job of filling
+    // it in, I just said". Only a comma between two clauses that each open with a subject pronoun becomes a period. One
+    // after an opening clause ("If you want, I can"), before a tag ("It works, I think.", "It broke, I was told, before")
+    // or a cue ("Mark, I mean Mike"), in a restart ("I think we should, I think we should go") or after a list number
+    // ("and three, it") stays. A tag is punctuated within the three words after the comma.
+    private static bool Splices(ReadOnlySpan<string> before, ReadOnlySpan<string> following)
+    {
+        var lead = 0;
+        while (lead < before.Length && Leads.Contains(Bare(before[lead]))) lead++;
+        if (before.Length - lead < 3 || !Subjects.Contains(Bare(before[lead])) || !Subjects.Contains(Bare(following[0]))) return false;
+        foreach (var word in before) if (Subordinators.Contains(Bare(word))) return false;
+        foreach (var word in following) if (word.Length == 0 || char.IsPunctuation(word[^1])) return false;
+        var end = Bare(before[^1]);
+        if (end.All(char.IsDigit) || ListNumbers.Contains(end)) return false;
+        var (first, second) = (Bare(following[0]), Bare(following[1]));
+        return !(first == Bare(before[lead]) && lead + 1 < before.Length && second == Bare(before[lead + 1]))
+            && (first, second) is not ("i", "mean") and not ("you", "know");
+    }
+
+    private static string Bare(string word) => word.TrimEnd(',', '.', '!', '?', ';', ':').Replace('’', '\'').ToLowerInvariant();
+
+    private static readonly HashSet<string> Subjects = new(
+        ("i i'm i'll i've i'd we we're we'll we've we'd you you're you'll you've you'd he he's she she's they they're "
+        + "they'll they've it it's that's there's").Split(' '), StringComparer.Ordinal);
+    private static readonly HashSet<string> Leads = new("and but so then also".Split(' '), StringComparer.Ordinal);
+    private static readonly HashSet<string> Subordinators = new(
+        "that which who whom whose if when whenever because since although though while unless until once whether after before where"
+            .Split(' '), StringComparer.Ordinal);
+    private static readonly HashSet<string> ListNumbers = new(
+        "one two three four five six seven eight nine ten first second third".Split(' '), StringComparer.Ordinal);
 
     // A period after a word that cannot end a sentence, or before one that continues it, is a pause the model read as
     // a sentence end: "time for me to. See how", "that sentence. When it's". Bridges miss these when the pause falls
