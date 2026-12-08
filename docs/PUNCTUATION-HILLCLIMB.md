@@ -275,3 +275,4 @@ unless the change column says otherwise.
 
 | # | Date | Phase | Change | Set | PES | False breaks /100 | Missed breaks /100 | Word accuracy | Kept |
 |---:|---|---|---|---|---:|---:|---:|---:|---|
+| 1 | 2026-12-08 | 0 | Setup. Spec issue #62, phases #63 to #69. Scripts moved to `tools/Freehand.CleanupTagger`. Shipped checkpoint: `C:/dev/wispr_flow_clone/work/lean/tagger/models/v2` exports a byte-identical `cleanup-tagger.bin` (SHA-256 `3cf67f1a45338efc6f164b392d72d5872587fca5579ebafc9e7d392ff4c301de`) and the same parity vectors | – | – | – | – | – | – |

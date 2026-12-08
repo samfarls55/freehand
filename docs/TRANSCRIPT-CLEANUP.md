@@ -52,7 +52,8 @@ the transcript from before cleanup. History saves both versions only when histor
 `tests/Freehand.Core.Tests/dictation-cleanup-vectors.json` specifies the rules' expected
 output for each input. Change the vectors first, then the rules, and run the Core tests.
 
-The model is trained and exported by the scripts in `work/lean/tagger` (git-ignored).
+The model is trained and exported by the scripts in
+[`tools/Freehand.CleanupTagger`](../tools/Freehand.CleanupTagger/README.md).
 `export_weights.py` writes `src/Freehand.Core/Resources/cleanup-tagger.bin` and
 `tests/Freehand.Core.Tests/cleanup-tagger-vectors.json`, which checks the C# tokenizer and
 forward pass against PyTorch. `cleanup-pipeline-vectors.json` holds the reference output of
