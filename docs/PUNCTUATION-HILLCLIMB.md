@@ -1,0 +1,251 @@
+# Punctuation hill climb
+
+Status: planned, December 8, 2026. Nothing below has run yet.
+
+Freehand writes a sentence break where the speaker pauses to think: "inside that top card. Should pull up
+their page", "a look through of? What we could address". This plan builds a punctuation **scorecard**,
+scores Freehand against public recordings of unscripted speech and Sam's own dictation, and then
+**hill climbs** the text and speech settings that decide punctuation, keeping a change only when the
+scorecard improves.
+
+Follow the phases in order. Each step ends on a **done when** line; a step is finished only when that line is
+true. Record every result in the [log](#log) at the bottom of this file as you go.
+
+## Why the earlier fixes didn't move it
+
+- The benchmark's scorer, `freehand-content-preserving-en-v1`, ignores punctuation. A change that adds sentence
+  breaks passes every gate.
+- The own-voice test set is read aloud. Read speech has none of the mid-sentence thinking pauses that cause the
+  errors.
+- Each rule in `SpeechPauses.Join` was written from one bad transcript and checked against vectors written from
+  that transcript. Word lists can't decide whether "card." ends a sentence; only the words after it can.
+
+## Rules for the whole climb
+
+- **The scorecard is the judge.** A change stays only when it lowers the tuning score. Hand-written vectors
+  still guard behavior, but they don't justify a change.
+- **Tuning and held-out.** Tune only on tuning clips. **Freeze** a candidate (commit it, record its hashes)
+  before its held-out run. Each frozen candidate gets exactly one held-out run. Never read held-out transcripts
+  or errors before the run that freezes the decision.
+- **Data stays out of Git.** The repository is public. Audio, transcripts, piece caches and reports with text
+  live under `DATA` = `C:/dev/wispr_flow_clone/artifacts/punctuation/`, in the main clone, because a worktree
+  holds no ignored files. Reports committed or quoted in docs carry numbers only.
+- **Licenses.** Train only on CC0 or CC BY data and on generated text. Non-commercial and test-only datasets
+  (Earnings-22, SponSpeech) are for scoring on this machine only.
+- **Headless.** Use `benchmark.ps1`, `verify.ps1` and the evaluator. Never set `FREEHAND_DESKTOP_TESTS`.
+- **Shared caches.** In a worktree, pass the main clone's downloads to the benchmark so nothing downloads or
+  builds twice:
+  `-ModelSource C:/dev/wispr_flow_clone/artifacts/model-cache/qwen3-asr-1.7b`
+  `-RuntimeSource C:/dev/wispr_flow_clone/artifacts/native-cache/transcribe-0.4.1-freehand-read2`
+- **Python.** Data preparation and tagger training run in WSL with the environment the cleanup tagger was
+  trained in: `. /mnt/c/dev/wispr_flow_clone/work/lean/tune/env.sh`. The frozen scorers run in
+  `artifacts/scorer-env`, which `benchmark.ps1` owns.
+- **Sam's steps** come only at the start (S1) and the end (E1, E2).
+
+## Sam's steps at the start
+
+- **S1.** In Freehand's Settings, turn on **Save recordings for tuning** (`SaveRecordings`). Each dictation is
+  saved to `%LOCALAPPDATA%\Freehand\tuning` as a WAV file plus a line in `recordings.jsonl`. Phase 6 needs about
+  a week of normal dictation.
+- **S2.** Approve this plan. GigaSpeech is left out by default because access is gated behind a form; say so if
+  you want it.
+
+## Phase 0: set up
+
+1. Create a worktree from `origin/main`:
+   `git -C C:/dev/wispr_flow_clone worktree add .worktrees/punctuation-climb -b punctuation-climb origin/main`.
+   Read `AGENTS.md`, `docs/DEVELOPMENT.md` and `docs/TRANSCRIPT-CLEANUP.md` there.
+2. File a spec issue on `samfarls55/freehand` that links this file, with one sub-issue per phase (0 to 6). Record
+   the parent and child relationships with GitHub's sub-issue feature.
+3. Move the cleanup tagger's training code into the repository. Copy `gen.py`, `train_tagger.py`, `tag_eval.py`
+   and `export_weights.py` from `C:/dev/wispr_flow_clone/work/lean/tagger/` to a new tracked folder
+   `tools/Freehand.CleanupTagger/`. Replace hard-coded `/mnt/c/...` paths and `sed`-edited constants with
+   command-line arguments. Leave training data out; add a `README.md` naming each source, its license and where
+   to download it. Update `docs/TRANSCRIPT-CLEANUP.md` to point at the new folder.
+4. Find the checkpoint the app ships: run the moved `export_weights.py` on each folder in
+   `work/lean/tagger/models/` and compare the output's SHA-256 with `src/Freehand.Core/Resources/cleanup-tagger.bin`.
+
+**Done when** the spec issue exists, the moved scripts run from the worktree, and one checkpoint exports a file
+byte-identical to the shipped `cleanup-tagger.bin`. Record that checkpoint's path in the log.
+
+## Phase 1: data
+
+All clips must be 16 kHz mono PCM16 WAV (what `Program.ReadWave` accepts). Every set uses the existing test-set
+manifest format, `{"clips": [{"id", "audioPath", "reference", "sha256", "category", "heldOut"}]}`, split into
+`manifest.json` (tuning) and `manifest-heldout.json`, so `benchmark.ps1 -TestSet <folder>` runs it unchanged.
+
+1. **Earnings-22** (scoring only; CC BY-SA 4.0, published as a test set). Download it from Hugging Face
+   (`distil-whisper/earnings22`). Write the dataset revision, its fields and a sample row into the log.
+   - Confirm the transcripts carry punctuation and capitals on 20 rows. If they don't, stop and report.
+   - Build clips of 10 to 60 seconds. Each clip is consecutive chunks of one call, starting and ending at a
+     reference sentence end. Slice the clip from the full call audio using the chunk timestamps, so the pauses
+     between chunks stay in. If the dataset has no timestamps, use single chunks of 6 seconds or more instead
+     and note it in the log.
+   - Split by call, never by clip, with seed `20261208`: about 60% of calls to tuning and 40% to held-out.
+     Target 300 tuning clips and 150 held-out clips. Category `earnings22`.
+   - Write to `DATA/earnings22/`.
+2. **VoxPopuli English** (training; CC0, plus the European Parliament's legal notice). Check 50 rows of
+   `raw_text` for punctuation and capitals. If both are present, take about 20 hours of the `train` split into
+   `DATA/voxpopuli/` for Phase 4. If not, drop it and note why.
+3. **SponSpeech** (scoring only; podcast speech made for punctuation work, non-commercial license). Check the
+   repository the paper names, `github.com/GitHubAccountAnonymous/PR`. If it is live and its terms allow local
+   evaluation, build `DATA/sponspeech/` the same way as Earnings-22, with category `sponspeech`. If not, note it
+   and continue without it.
+4. Add a **Data** section to this file: each source, revision, license, clip counts per split, hours, and the
+   SHA-256 of each manifest.
+
+**Done when** `benchmark.ps1 -Candidate qwen3-asr-1.7b-q4 -TestSet DATA/earnings22 -AccuracyOnly` completes on the
+tuning split with zero clip failures, no call appears in both splits, and the Data section is filled in.
+
+## Phase 2: the scorecard
+
+1. Add `tools/Freehand.Evaluation/score_punctuation.py` with metric name `freehand-punctuation-en-v1`:
+   - **Tokens.** Split text on whitespace. Strip closing quotes and brackets from each token's end. Its **mark**
+     is its trailing run of `. , ? ! ; :`. Its **key** is its letters and digits, NFC-normalized and lowercased.
+   - **Classes.** `.` and `!` are BREAK. `?` is QUESTION, which also counts as a break. `,`, `;` and `:` are COMMA.
+     Anything else is NONE.
+   - **Alignment.** Align reference keys to output keys with the same edit-distance tie order as
+     `score_reports.py`. Score only the gap after each matched word pair, and skip the last word of the clip.
+   - **Counts per clip.**
+     - `falseBreaks`: output has a break where the reference has NONE or COMMA.
+     - `missedBreaks`: reference has a break where the output has NONE or COMMA.
+     - `questionErrors`: both have a break, and exactly one of them is QUESTION.
+     - `commaErrors`: COMMA on one side and NONE on the other.
+     - `capitalErrors`: matched words whose first letters are both letters but differ in case.
+   - **Punctuation error score (PES)**, lower is better:
+     `PES = 100 * (2*falseBreaks + missedBreaks + questionErrors + 0.5*commaErrors + capitalErrors) / referenceWords`.
+     False breaks weigh double because they are the complaint. Comma style varies by transcriber, so commas
+     weigh half.
+   - Also report `falseBreaksPer100`, `missedBreaksPer100`, break precision, recall and F1, and comma F1.
+2. Give it a `--selftest` with fixed cases, run by `benchmark.ps1` before every run like the word scorer's.
+   Include at least these, with expected counts:
+   - reference `Look at the top card and it should open.`, output `Look at the top card. And it should open.`
+     → `falseBreaks` 1, `capitalErrors` 1.
+   - reference `Can you look through what we could fix?`, output `Can you look through? What we could fix?`
+     → `falseBreaks` 1, `capitalErrors` 1.
+   - reference `It works. Ship it.`, output `It works, ship it.` → `missedBreaks` 1, `capitalErrors` 1.
+   - identical texts → every count 0.
+3. Add a `punctuation` section to the benchmark report, for raw and final text, per clip and overall, and a
+   punctuation table to the console output. It reports only; it is not a gate.
+4. Extend `Freehand.Evaluation bootstrap` with `--metric punctuation`, resampling clips and comparing each clip's
+   PES numerator per reference word, with the existing seed and resample defaults.
+5. Freeze the scorer: record `score_punctuation.py`'s SHA-256 in the log. From here on, any change to it
+   restarts Phase 3's baseline.
+
+**Done when** the self-test passes, `verify.ps1` passes, a benchmark run prints the punctuation table, and the
+scorer's hash is in the log.
+
+## Phase 3: piece cache and text replay
+
+The speech model is the slow part. Decode each clip once per speech setting, save what the model returned for
+every piece, and replay the text stages from that **piece cache** in seconds.
+
+1. Expose the ordered list of `(Text, IsBridge)` pieces that `DictationEngine.DecodeAsync` hands to
+   `SpeechPauses.Join`, through a hook only the evaluator uses. With `--include-text`, the benchmark writes one
+   JSON line per clip to `pieces.jsonl` in its run folder: clip id, pieces, raw text, final text.
+2. Add `Freehand.Evaluation replay-text PIECES.jsonl --test-set FOLDER --split tuning|held-out --output FOLDER`.
+   It runs `SpeechPauses.Join`, then `TranscriptFinishing.Finish` with an empty dictionary and cleanup on, then
+   both scorers, and writes a report in the benchmark's format. Add
+   `[assembly: InternalsVisibleTo("Freehand.Evaluation")]` to `Freehand.Core`.
+3. Run the **baseline**: `benchmark.ps1 -Candidate qwen3-asr-1.7b-q4 -TestSet DATA/earnings22 -AccuracyOnly
+   -IncludeText` (and the same for SponSpeech if built). Keep the run folder; its `pieces.jsonl` is the baseline
+   piece cache.
+
+**Done when** `replay-text` on the baseline cache reproduces the benchmark's final text byte for byte on every
+clip, and the baseline PES, false breaks per 100 words and word accuracy are in the log.
+
+**Checkpoint.** If baseline `falseBreaksPer100` on Earnings-22 tuning is below 0.5, the public speech doesn't
+reproduce the problem. Stop, report the numbers, and wait for Phase 6's own-voice set before climbing.
+
+## Phase 4: text-only climb
+
+Every iteration is one change, replayed on the tuning piece cache. Add one log row per iteration. Keep the
+change when PES falls by at least 1% relative and final word accuracy doesn't fall; otherwise revert it. End the
+phase after five discarded changes in a row or 25 iterations.
+
+1. **Remove rules.** Remove one at a time and measure: the `CannotEnd` period drop, the `Continues` and
+   `IsFragment` drop, the comma-to-period splice rule (`Splices`), and the bridge `Stitch`. Delete each one the
+   scorecard doesn't support, with its vectors.
+2. **Teach the cleanup tagger punctuation.** Add a second output to the ELECTRA tagger: for each word, the mark
+   that should follow it, one of NONE, COMMA, BREAK, QUESTION. Its input is the transcript as the speech model
+   punctuated it, as now.
+   - **Training data**, generated by a new mode of `tools/Freehand.CleanupTagger/gen.py`:
+     - Fluent punctuated text (Taskmaster-2 and Disfl-QA as now, plus VoxPopuli `raw_text` if Phase 1 kept it)
+       with injected errors. Inject false breaks (a period or `?`, capitalizing the next word), commas at
+       pauses, and comma splices. Match where false breaks are injected (the word before and the word after) to
+       the false breaks counted in the Earnings-22 tuning baseline. Leave at least 40% of examples untouched, so
+       the model learns to keep correct punctuation.
+     - Real pairs: VoxPopuli training audio decoded through the GPU pipeline and `Join`, aligned to `raw_text`,
+       labeled with the reference mark after each matched word.
+   - **Training.** First train only a new linear head (256 to 4 outputs) on the frozen shipped checkpoint, so
+     deletion behavior can't change. If PES gains stall, try training the encoder too, as a separate iteration,
+     with both losses. That variant passes only if the cleanup vectors, `cleanup-pipeline-vectors.json` and the
+     deletion scores on `C:/dev/wispr_flow_clone/work/lean/cleanup-sets` stay where they were.
+   - **Runtime.** `export_weights.py` writes the head as `punctuation_classifier` and bumps the `FHTG` format
+     version. `CleanupTagger` runs the encoder once and returns both outputs. Extend
+     `cleanup-tagger-vectors.json` to check the new output against PyTorch.
+   - **Applying it.** The repair runs inside cleanup, on the masked text, before the rules. It changes a word's
+     mark only when the predicted mark differs and its probability is at least the threshold `T`. When it
+     removes a break, it lowercases the next word unless that word is `I` or starts with `I'`, has a capital after
+     its first letter, or is a placeholder. When it adds a break, it capitalizes the next word. Make sure the
+     rules' sentence-start capitalization doesn't undo a removal. A `!` stays a `!` when BREAK is predicted.
+3. **Tune.** Sweep `T` from 0.5 to 0.95 in steps of 0.05. Then try the injection mix and the share of untouched
+   examples, one change per iteration.
+
+**Done when** the phase's stop rule fires, every kept change is committed with its log row, and `verify.ps1`
+passes.
+
+## Phase 5: speech-side climb
+
+These settings change what the model hears, so each one needs a new decode of the tuning set and a new piece
+cache, then a replay with the best text settings from Phase 4. A candidate here must also pass the normal
+latency and memory gates: run `benchmark.ps1 -Candidate qwen3-asr-1.7b-q4` on the own-voice tuning set without
+`-AccuracyOnly`. Use the same keep rule and log rows as Phase 4.
+
+1. **Context from the previous segment.** For every segment after the first, pass the end of the transcript so
+   far (up to 200 characters, ending on a word) as the run's `prompt`. Qwen3-ASR supports a context prompt but
+   not a transcript prefix (see transcribe.cpp's `docs/prompting.md`). Bridges get no prompt. Guard against an
+   echo: if the output starts with the prompt's text, decode again without it, as `EchoesVocabulary` does for the
+   dictionary. Dictionary terms and the context share the system message, so check the dictionary clips
+   (`names-06`, `names-16`) still come out right.
+2. **Pause length.** `SpeechPauses.KeptPauseFrames` is 25 frames (0.5 s). Try 10, 15, 20 and 35.
+3. **Bridges off.** If the context prompt makes bridges redundant, remove them. That also removes a decode at
+   every cut.
+
+**Done when** each lever has a log row with its PES and gate results, and the kept settings are committed.
+
+## Phase 6: freeze, held-out, own voice
+
+1. **Freeze.** Commit the candidate. In the log, record the commit SHA, the SHA-256 of `cleanup-tagger.bin`,
+   `T`, the speech settings, and both scorers' hashes.
+2. **Public held-out.** Run the benchmark once on `main` (the baseline) and once on the candidate, on each public
+   held-out split. Run `Freehand.Evaluation bootstrap --metric punctuation` on each pair.
+3. **Own-voice set.** Build `DATA/own-voice/` from `%LOCALAPPDATA%\Freehand\tuning`. Take every recording of
+   8 seconds or more; you need at least 40. If there are fewer, report the count and wait. All clips are
+   held-out (`manifest-heldout.json`) and category `own-dictation`. Draft each reference from the recording's
+   final text: fix punctuation and capitals, fix a word only when you are sure it was misheard, and mark any
+   doubtful word with `[?]`. Write `DATA/own-voice/review.md` listing each clip's audio file and draft
+   reference, with the `[?]` marks first.
+4. **E1, Sam's step.** Sam reviews `review.md`, listens where marked, and corrects the references.
+5. Run the baseline and the candidate once each on the own-voice set, and bootstrap.
+6. **Adopt the candidate** only when every condition holds:
+   - On Earnings-22 held-out, the 95% bootstrap interval for the PES reduction excludes zero.
+   - On the own-voice set, PES is lower, and the interval doesn't show a loss.
+   - Final word accuracy is no more than 0.2 points lower on any set.
+   - The normal benchmark gates pass.
+7. **Write it up.** Add the results tables to this file. Update `docs/TRANSCRIPT-CLEANUP.md` for the punctuation
+   repair and `GLOSSARY.md` if a new term appears. Run `verify.ps1`. Report to Sam with before and after numbers
+   per set and a few public-set examples.
+8. **E2, Sam's step.** Sam decides whether to open a pull request and ship. Merging to `main` publishes a release
+   (see `docs/DEVELOPMENT.md`).
+
+**Done when** the candidate is adopted or rejected by the conditions in step 6, the results are recorded here,
+and Sam has the report.
+
+## Log
+
+Add a row per baseline, iteration, freeze and held-out run. PES and the per-100 rates are on the tuning split
+unless the change column says otherwise.
+
+| # | Date | Phase | Change | Set | PES | False breaks /100 | Missed breaks /100 | Word accuracy | Kept |
+|---:|---|---|---|---|---:|---:|---:|---:|---|
