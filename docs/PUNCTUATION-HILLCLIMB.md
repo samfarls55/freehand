@@ -8,6 +8,28 @@ scores Freehand against public recordings of unscripted speech and Sam's own dic
 **hill climbs** the text and speech settings that decide punctuation, keeping a change only when the
 scorecard improves.
 
+## Goal
+
+Measured on Sam's own-voice held-out set (Phase 6). The baseline is a hand count of Sam's 39 dictations of
+10 seconds or more from December 4 to 8, 2026 (about 2,000 words); Phase 6 measures it properly.
+
+| Measure | Baseline | Goal |
+|---|---:|---:|
+| Dictations of 10 s or more with any false break | about 40% | **10% or less** |
+| False breaks per 100 words | about 1.0 | 0.25 or less |
+
+The first row is the target. On the public sets, which aren't Sam's voice, the goal is at least 50% fewer false
+breaks than the Phase 3 baseline.
+
+Every candidate also stays inside these **limits**:
+
+- Missed breaks per 100 words rise by no more than 0.25 over the baseline, so deleting periods can't win.
+- Final word accuracy falls by no more than 0.2 points on any set.
+- The benchmark's latency and memory gates pass.
+
+If Phases 4 and 5 end short of the goal, freeze the best candidate, run Phase 6, and report how far it got. Sam
+decides whether to ship partial progress or try a bigger change, such as a separate punctuation model.
+
 Follow the phases in order. Each step ends on a **done when** line; a step is finished only when that line is
 true. Record every result in the [log](#log) at the bottom of this file as you go.
 
@@ -52,8 +74,9 @@ true. Record every result in the [log](#log) at the bottom of this file as you g
 
 ## Phase 0: set up
 
-1. Create a worktree from `origin/main`:
-   `git -C C:/dev/wispr_flow_clone worktree add .worktrees/punctuation-climb -b punctuation-climb origin/main`.
+1. Work on a branch from `punctuation-hillclimb-plan`, which holds this plan. If your session didn't start in
+   such a worktree, create one:
+   `git -C C:/dev/wispr_flow_clone worktree add .worktrees/punctuation-climb -b punctuation-climb punctuation-hillclimb-plan`.
    Read `AGENTS.md`, `docs/DEVELOPMENT.md` and `docs/TRANSCRIPT-CLEANUP.md` there.
 2. File a spec issue on `samfarls55/freehand` that links this file, with one sub-issue per phase (0 to 6). Record
    the parent and child relationships with GitHub's sub-issue feature.
@@ -116,7 +139,9 @@ tuning split with zero clip failures, no call appears in both splits, and the Da
      `PES = 100 * (2*falseBreaks + missedBreaks + questionErrors + 0.5*commaErrors + capitalErrors) / referenceWords`.
      False breaks weigh double because they are the complaint. Comma style varies by transcriber, so commas
      weigh half.
-   - Also report `falseBreaksPer100`, `missedBreaksPer100`, break precision, recall and F1, and comma F1.
+   - Also report `falseBreaksPer100`, `missedBreaksPer100`, break precision, recall and F1, comma F1, and
+     `clipsWithFalseBreak`: the share of clips of 10 seconds or more with at least one false break, the
+     [goal](#goal)'s target.
 2. Give it a `--selftest` with fixed cases, run by `benchmark.ps1` before every run like the word scorer's.
    Include at least these, with expected counts:
    - reference `Look at the top card and it should open.`, output `Look at the top card. And it should open.`
@@ -231,8 +256,9 @@ latency and memory gates: run `benchmark.ps1 -Candidate qwen3-asr-1.7b-q4` on th
 6. **Adopt the candidate** only when every condition holds:
    - On Earnings-22 held-out, the 95% bootstrap interval for the PES reduction excludes zero.
    - On the own-voice set, PES is lower, and the interval doesn't show a loss.
-   - Final word accuracy is no more than 0.2 points lower on any set.
-   - The normal benchmark gates pass.
+   - It stays inside the [limits](#goal).
+
+   Then report it against the goal: met, or how far short.
 7. **Write it up.** Add the results tables to this file. Update `docs/TRANSCRIPT-CLEANUP.md` for the punctuation
    repair and `GLOSSARY.md` if a new term appears. Run `verify.ps1`. Report to Sam with before and after numbers
    per set and a few public-set examples.
