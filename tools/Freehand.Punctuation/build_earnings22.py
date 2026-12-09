@@ -4,6 +4,10 @@ Each clip starts after a reference sentence end and ends on one, and is sliced f
 the pauses between chunks stay in. Calls are split between tuning and held-out, never clips.
 
 usage: build_earnings22.py CHUNKS.json FULL_PARQUET_DIR OUT_DIR [--seed 20261208] [--tuning 300] [--held-out 150]
+                           [--fresh N]
+
+--fresh N rebuilds the same split and clips, then writes only manifest-heldout2.json: N more clips from the
+held-out calls that share no chunk with the held-out clips, for a second one-time look once the first is spent.
 
 CHUNKS.json is the chunked config's text columns (file_id, segment_id, transcription, start_ts, end_ts) of
 distil-whisper/earnings22; FULL_PARQUET_DIR holds the full config's parquet files.
@@ -21,6 +25,7 @@ ap.add_argument("--seed", type=int, default=20261208)
 ap.add_argument("--tuning", type=int, default=300)
 ap.add_argument("--held-out", type=int, default=150)
 ap.add_argument("--max-gap", type=float, default=3.0, help="a longer gap between chunks ends a clip")
+ap.add_argument("--fresh", type=int, default=0, help="write only a second held-out set of this many clips")
 ARGS = ap.parse_args()
 rng = random.Random(ARGS.seed)
 
@@ -110,6 +115,14 @@ def pick(call_ids, n):
 
 
 selected = {name: pick(call_ids, ARGS.tuning if name == "tuning" else ARGS.held_out) for name, call_ids in split.items()}
+if ARGS.fresh:
+    # Candidates never overlap within a call, so leaving out the picked ones leaves only unseen chunks.
+    used = {(c["file_id"], c["first"]) for c in selected["held-out"]}
+    existing = json.loads((ARGS.out / "manifest-heldout.json").read_text(encoding="utf-8"))["clips"]
+    assert {e["id"] for e in existing} == {f"e22-{f}-{int(s):04d}" for f, s in used}, "the rebuild doesn't match the held-out set"
+    for f in split["held-out"]:
+        candidates[f] = [c for c in candidates[f] if (c["file_id"], c["first"]) not in used]
+    selected = {"held-out-2": pick(split["held-out"], ARGS.fresh)}
 need = {c["file_id"] for clips in selected.values() for c in clips}
 
 audio_dir = ARGS.out / "clips"
@@ -140,18 +153,19 @@ for path in sorted(glob.glob(str(Path(ARGS.full) / "*.parquet"))):
 
 summary = {"source": "distil-whisper/earnings22", "seed": ARGS.seed, "calls": {k: len(v) for k, v in split.items()}}
 for name, clips in selected.items():
-    held = name == "held-out"
+    held = name != "tuning"
     entries = [{"id": c["id"], "audioPath": f"clips/{c['id']}.wav", "reference": c["reference"],
                 "cleanedReference": cleaned(c["reference"]), "sha256": c["sha256"], "category": "earnings22",
                 "heldOut": held, "callId": c["file_id"], "seconds": round(c["seconds"], 3)} for c in clips]
     entries.sort(key=lambda e: e["id"])
-    path = ARGS.out / ("manifest-heldout.json" if held else "manifest.json")
+    path = ARGS.out / {"tuning": "manifest.json", "held-out": "manifest-heldout.json", "held-out-2": "manifest-heldout2.json"}[name]
     path.write_text(json.dumps({"clips": entries}, ensure_ascii=False, indent=1), encoding="utf-8")
     summary[name] = {"clips": len(entries), "calls": len({e["callId"] for e in entries}),
                      "hours": round(sum(e["seconds"] for e in entries) / 3600, 3),
                      "words": sum(len(e["reference"].split()) for e in entries),
                      "manifestSha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-overlap = {e["file_id"] for e in selected["tuning"]} & {e["file_id"] for e in selected["held-out"]}
-summary["callsInBothSplits"] = len(overlap)
-(ARGS.out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+if not ARGS.fresh:
+    overlap = {e["file_id"] for e in selected["tuning"]} & {e["file_id"] for e in selected["held-out"]}
+    summary["callsInBothSplits"] = len(overlap)
+(ARGS.out / ("summary-heldout2.json" if ARGS.fresh else "summary.json")).write_text(json.dumps(summary, indent=1), encoding="utf-8")
 print(json.dumps(summary, indent=1))
