@@ -242,7 +242,7 @@ public sealed class PerformanceTests : IDisposable
     }
 
     private static RunConditions OnPower(string power) =>
-        new("1.0.0+abc123", new SpeechModel("Parakeet TDT 110M", "parakeet/v1", "cpu", 15, 0), "none", power, OtherFreehandRunning: false);
+        new("1.0.0+abc123", new SpeechModel("Parakeet TDT 110M", "parakeet/v1", "cpu", 15, 0, 0), "none", power, OtherFreehandRunning: false);
 
     private static IEnumerable<string> Replayed(JsonElement report) =>
         report.GetProperty("Performance").GetProperty("Trials").EnumerateArray().Select(trial => trial.GetProperty("Id").GetString()!);

@@ -10,15 +10,19 @@ tokenization and decoding are unchanged.
 The small CMake seam links against the official GGML DLLs instead of rebuilding
 them. There are no hint, upload or diagnostic patches.
 
-`freehand-read3` adds one decoding change: Qwen3-ASR honors the run's transcript
+`freehand-read5` adds two decoding changes. First, Qwen3-ASR honors the run's transcript
 `prefix`. The prefix's tokens are forced after the `language English<asr_text>`
 envelope, so the model continues that text and returns only what follows it. The
 batched path, which doesn't force a prefix, falls back to single runs when one is
 set. Transcription uses it to decode a recording by continuation (see
-`DictationEngine.ContinueAsync`). The public C ABI remains 0.4.1.
+`DictationEngine.ContinueAsync`). Second, a new trailing run parameter,
+`break_penalty`, is subtracted from the logit of every token made only of `.`, `?`
+and `!`, at the first token and every step, so the model writes a sentence break only
+when it is sure. The model manifest's `BreakPenalty` sets it; 0 leaves decoding
+unchanged. Older callers' `struct_size` leaves it at 0.
 
 [source-manifest.json](source-manifest.json) pins the upstream source archive and
-the combined reader/catalog/CMake/prefix patch. The [runtime manifest](../../packaging/accuracy-runtime-manifest.json)
+the combined reader/catalog/CMake/prefix/penalty patch. The [runtime manifest](../../packaging/accuracy-runtime-manifest.json)
 pins the official archive, 12 GGML DLLs and all four license files. Its
 `transcribe.dll` entry identifies the selected evaluated build. A fresh local
 source build may have a different PE hash because of toolchain and build paths.
@@ -29,7 +33,7 @@ Studio x64 C++ Build Tools:
 
 ```powershell
 pwsh -File tools/Freehand.Native/prepare.ps1 `
-  -OutputDirectory artifacts/native-cache/transcribe-0.4.1-freehand-read3
+  -OutputDirectory artifacts/native-cache/transcribe-0.4.1-freehand-read5
 ```
 
 `-CMake` and `-Ninja` accept explicit executable paths. `-SourceArchive` and

@@ -5,7 +5,7 @@ using Freehand.Speech;
 namespace Freehand.Evaluation;
 
 /// <summary>The speech model the worker serves, with the settings the engine uses for it.</summary>
-internal sealed record SpeechModel(string Name, string Version, string Profile, int MaxSegmentSeconds, int DecoderContext);
+internal sealed record SpeechModel(string Name, string Version, string Profile, int MaxSegmentSeconds, int DecoderContext, float BreakPenalty);
 
 /// <summary>What the run measured on, so an odd result can be explained later.</summary>
 internal sealed record RunConditions(string? Build, SpeechModel Model, string Gpu, string Power, bool OtherFreehandRunning)
@@ -15,7 +15,7 @@ internal sealed record RunConditions(string? Build, SpeechModel Model, string Gp
     /// <summary>Reads this machine's conditions. Call it before the benchmark starts its own speech worker.</summary>
     internal static RunConditions Read(string app, ModelManifest manifest, int maxSegmentSeconds)
     {
-        var model = new SpeechModel(manifest.Name, manifest.Version, manifest.Runtime, maxSegmentSeconds, manifest.DecoderContext);
+        var model = new SpeechModel(manifest.Name, manifest.Version, manifest.Runtime, maxSegmentSeconds, manifest.DecoderContext, manifest.BreakPenalty);
         var others = Process.GetProcesses().Where(process => process.Id != Environment.ProcessId
             && process.ProcessName.StartsWith("Freehand", StringComparison.OrdinalIgnoreCase)).ToArray();
         foreach (var process in others) process.Dispose();

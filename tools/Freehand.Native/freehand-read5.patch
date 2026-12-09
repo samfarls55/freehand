@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 06897e6..3c566ef 100644
+index 06897e6..1c217f3 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -32,7 +32,7 @@ project(transcribe
@@ -7,7 +7,7 @@ index 06897e6..3c566ef 100644
  # a configure-time snapshot (same posture as ggml's GGML_COMMIT); reconfigure to
  # refresh it.
 -set(TRANSCRIBE_BUILD_COMMIT "unknown")
-+set(TRANSCRIBE_BUILD_COMMIT "4d7c1cc-freehand-read3")
++set(TRANSCRIBE_BUILD_COMMIT "4d7c1cc-freehand-read5")
  find_package(Git QUIET)
  if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
      execute_process(
@@ -34,6 +34,22 @@ index 06897e6..3c566ef 100644
  
  # -----------------------------------------------------------------------------
  # Subdirs
+diff --git a/include/transcribe.h b/include/transcribe.h
+index ec4ed54..4e3f37b 100644
+--- a/include/transcribe.h
++++ b/include/transcribe.h
+@@ -1240,6 +1240,11 @@ struct transcribe_run_params {
+     int32_t              n_vocabulary;
+     const char *         prompt;
+     const char *         prefix;
++
++    /* freehand: subtracted from the logit of every token made only of
++     * sentence-end marks (. ? !), so the model writes a sentence break only
++     * when it is sure. 0 leaves decoding unchanged. Qwen3-ASR only. */
++    float                break_penalty;
+ };
+ 
+ TRANSCRIBE_API void transcribe_run_params_init(struct transcribe_run_params * params);
 diff --git a/src/arch/qwen3_asr/capabilities.cpp b/src/arch/qwen3_asr/capabilities.cpp
 index 1dd90c9..4904625 100644
 --- a/src/arch/qwen3_asr/capabilities.cpp
@@ -48,8 +64,47 @@ index 1dd90c9..4904625 100644
  }
  
  }  // namespace transcribe::qwen3_asr
+diff --git a/src/arch/qwen3_asr/decoder.cpp b/src/arch/qwen3_asr/decoder.cpp
+index 70de99b..e89e5d4 100644
+--- a/src/arch/qwen3_asr/decoder.cpp
++++ b/src/arch/qwen3_asr/decoder.cpp
+@@ -291,6 +291,10 @@ StepBuild build_step_graph(ggml_context *                   ctx,
+     ggml_set_name(sb.mask_in, "step.mask");
+     ggml_set_input(sb.mask_in);
+ 
++    sb.bias_in = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, vocab);
++    ggml_set_name(sb.bias_in, "step.bias");
++    ggml_set_input(sb.bias_in);
++
+     ggml_cgraph * gf = ggml_new_graph_custom(ctx, /*size=*/8192, /*grads=*/false);
+     if (gf == nullptr) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "qwen3_asr step: ggml_new_graph_custom failed");
+@@ -315,8 +319,9 @@ StepBuild build_step_graph(ggml_context *                   ctx,
+     ggml_set_name(logits, "step.logits");
+ 
+     // argmax on-device → 4-byte readback instead of vocab-sized vector.
+-    // Monotone-invariant: no softmax/log needed.
+-    ggml_tensor * amax = ggml_argmax(ctx, logits);
++    // Monotone-invariant: no softmax/log needed. freehand: the bias lowers
++    // sentence-end tokens so the model writes a break only when it is sure.
++    ggml_tensor * amax = ggml_argmax(ctx, ggml_add(ctx, logits, sb.bias_in));
+     ggml_set_name(amax, "step.argmax");
+ 
+     sb.out = amax;
+diff --git a/src/arch/qwen3_asr/decoder.h b/src/arch/qwen3_asr/decoder.h
+index f43ac58..aa57764 100644
+--- a/src/arch/qwen3_asr/decoder.h
++++ b/src/arch/qwen3_asr/decoder.h
+@@ -93,6 +93,7 @@ struct StepBuild {
+     ggml_tensor * position_in = nullptr;  // [1] i32, value = n_past
+     ggml_tensor * kv_idx_in   = nullptr;  // [1] i64, KV write position
+     ggml_tensor * mask_in     = nullptr;  // [max_n_kv, 1] f16
++    ggml_tensor * bias_in     = nullptr;  // [vocab] f32, added to the logits before argmax (freehand)
+     ggml_tensor * out         = nullptr;  // [1] i32 — argmax token id
+     ggml_cgraph * graph       = nullptr;
+ 
 diff --git a/src/arch/qwen3_asr/model.cpp b/src/arch/qwen3_asr/model.cpp
-index db14e80..869aeb2 100644
+index db14e80..38e8780 100644
 --- a/src/arch/qwen3_asr/model.cpp
 +++ b/src/arch/qwen3_asr/model.cpp
 @@ -7,6 +7,7 @@
@@ -126,7 +181,46 @@ index db14e80..869aeb2 100644
  
      transcribe::debug::init();
  
-@@ -1644,7 +1653,9 @@ transcribe_status run_batch(transcribe_session *          session,
+@@ -983,6 +992,30 @@ transcribe_status run(transcribe_session *          session,
+         return best;
+     };
+ 
++    // freehand: break_penalty lowers the logit of every token that is only
++    // sentence-end marks (. ? !), in the first token and every step.
++    std::vector<float> break_bias(vocab, 0.0f);
++    if (params != nullptr && params->break_penalty > 0.0f) {
++        static const QwenAsrModel * marked_for = nullptr;
++        static std::vector<int32_t> marks;
++        if (marked_for != cm) {
++            marks.clear();
++            for (int32_t id = 0; id < vocab; ++id) {
++                const std::string piece = cm->tok.decode(&id, 1);
++                if (!piece.empty() && piece.find_first_not_of(".?!") == std::string::npos) {
++                    marks.push_back(id);
++                }
++            }
++            marked_for = cm;
++        }
++        for (const int32_t id : marks) {
++            break_bias[id] = -params->break_penalty;
++        }
++    }
++    for (int32_t i = 0; i < vocab; ++i) {
++        logits[i] += break_bias[i];
++    }
++
+     std::vector<int32_t> generated_ids;
+     int32_t              next_tok = argmax(logits);
+     generated_ids.push_back(next_tok);
+@@ -1065,6 +1098,7 @@ transcribe_status run(transcribe_session *          session,
+             step_mask[cur_past] = mask_zero;
+         }
+         ggml_backend_tensor_set(sb.mask_in, step_mask.data(), 0, static_cast<size_t>(max_n_kv) * sizeof(ggml_fp16_t));
++        ggml_backend_tensor_set(sb.bias_in, break_bias.data(), 0, break_bias.size() * sizeof(float));
+ 
+         const int64_t t_set1 = ggml_time_us();
+         t_step_set_us += t_set1 - t_set0;
+@@ -1644,7 +1678,9 @@ transcribe_status run_batch(transcribe_session *          session,
  
      // Batched decode requires the flash-attention step path and dump-free
      // operation. Fall back to the serial loop otherwise (same results).
