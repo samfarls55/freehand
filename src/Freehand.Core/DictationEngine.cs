@@ -326,21 +326,16 @@ public sealed class DictationEngine : IAsyncDisposable
         var windows = new List<(string Text, bool IsBridge)>();
         var audio = new List<float>();
         string text = "";
-        while (await pieces.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+        // One pass per segment, even when several have queued, so the passes and their text never depend on timing.
+        await foreach (var piece in pieces.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
-            var added = false;
-            while (pieces.TryRead(out var piece))
+            if (piece.IsBridge) continue;
+            if (audio.Count > 0 && audio.Count + piece.Audio.Length > WindowSamples)
             {
-                if (piece.IsBridge) continue;
-                if (audio.Count > 0 && audio.Count + piece.Audio.Length > WindowSamples)
-                {
-                    windows.Add((text, false));
-                    audio.Clear(); text = "";
-                }
-                audio.AddRange(piece.Audio.Span);
-                added = true;
+                windows.Add((text, false));
+                audio.Clear(); text = "";
             }
-            if (!added) continue;
+            audio.AddRange(piece.Audio.Span);
             var heard = SpeechPauses.ShortenPauses(audio.ToArray());
             var prefix = Settled(text);
             var next = prefix.Length == 0
@@ -353,16 +348,18 @@ public sealed class DictationEngine : IAsyncDisposable
         PiecesDecoded?.Invoke(windows);
         return SpeechPauses.Join(windows);
 
-        // Everything but the last word: the end of the audio so far may cut it short, and its mark is a guess.
+        // Everything but the last OpenWords words. The end of the audio so far sounds like the end of a sentence, so
+        // marks near it are guesses; the next pass hears what follows and decides them again.
         static string Settled(string transcript)
         {
-            var end = transcript.TrimEnd().LastIndexOf(' ');
-            return end < 0 ? "" : transcript[..end].TrimEnd();
+            var words = transcript.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return words.Length <= OpenWords ? "" : string.Join(' ', words[..^OpenWords]);
         }
     }
     // The decoder's 2,048 tokens hold about 105 seconds of audio with its transcript, after the prompt and the
     // room left for output.
     private const int WindowSamples = 90 * AudioChunk.SampleRate;
+    private const int OpenWords = 8;
     private async Task<string> DecodeAsync(IAsyncEnumerable<SpeechPiece> pieces, IReadOnlyList<DictionaryEntry> entries,
         CancellationToken cancellationToken)
     {

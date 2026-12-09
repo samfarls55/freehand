@@ -188,25 +188,23 @@ public sealed class ProgressiveTranscriptionTests
     public async Task A_model_that_continues_a_prefix_redecodes_all_the_audio_and_keeps_the_settled_words()
     {
         var capture = new QueuedCapture();
-        var speech = new ContinuingSpeech("We had decided to keep the doors open.");
+        var speech = new ContinuingSpeech("We had decided to keep the doors open until the new hinges arrive.");
         var key = new FakeHotkeySource();
         var injector = new RecordingTextInjector();
         await using var engine = new DictationEngine(capture, key, speech, injector, () => [],
             options: new DictationOptions { MaxSegmentSeconds = 8 });
         key.Press();
-        capture.Send(Tone(8 * AudioChunk.SampleRate + 320));
-        await speech.FirstSegment.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        capture.Send(Tone(7 * AudioChunk.SampleRate));
+        await capture.SendAndWaitAsync(Tone(15 * AudioChunk.SampleRate + 320)).WaitAsync(TimeSpan.FromSeconds(2));
         key.Release();
         await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
         // No bridges: the first segment alone, then every sample so far behind the words that can no longer change.
-        speech.Samples.Count.ShouldBeGreaterThan(1);
+        // Every segment queues before the first pass; each still gets its own.
+        speech.Samples.Count.ShouldBe(3);
         speech.Samples[0].ShouldBeLessThanOrEqualTo(8 * AudioChunk.SampleRate);
         speech.Samples.ShouldBeInOrder();
         speech.Samples[^1].ShouldBe(15 * AudioChunk.SampleRate + 640);
-        speech.Prefixes[0].ShouldBeNull();
-        speech.Prefixes[1].ShouldBe("We had decided to keep the doors");
-        injector.Injected.ShouldHaveSingleItem().ShouldBe("We had decided to keep the doors open. ");
+        speech.Prefixes.ShouldBe([null, "We had decided to keep", "We had decided to keep"]);
+        injector.Injected.ShouldHaveSingleItem().ShouldBe("We had decided to keep the doors open until the new hinges arrive. ");
     }
 
     private static float[] Tone(int samples) => Enumerable.Repeat(0.5f, samples).ToArray();

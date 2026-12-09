@@ -78,9 +78,9 @@ One retained recording supports retry without repeating delivery.
 
 The GPU model skips bridges and uses continuation decoding. Each time pieces complete, it
 decodes all the audio so far again, up to 90 seconds at a time, and is handed the
-transcript so far minus its last word as the start of its answer. It writes only what
+transcript so far minus its last eight words as the start of its answer. It writes only what
 follows, so no cut ends a sentence, and it hears every word with everything said before
-it. Pieces that complete during a pass decode together in the next one. The model
+it. Each piece gets its own pass, so the text never depends on timing. The model
 manifest's `BreakPenalty` lowers the score of sentence-end marks while the model decodes,
 so it ends a sentence only when it is sure rather than at every pause. Held back like
 this, it can loop on repeated speech ("sure, sure, sure"); that piece decodes again

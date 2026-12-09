@@ -21,7 +21,7 @@ The cleanup step that changes a word's following mark (none, comma, sentence bre
 _Avoid_: Punctuation fix, re-punctuation
 
 **Continuation decoding**:
-Decoding all the audio so far each time a segment completes, with the transcript so far (minus its last word) forced as the start of the model's answer, so the model writes only what follows.
+Decoding all the audio so far each time a segment completes, with the transcript so far (minus its last eight words, whose marks were chosen with little audio after them) forced as the start of the model's answer, so the model writes only what follows.
 _Avoid_: Re-decoding, prefix decoding
 
 **False break**:
