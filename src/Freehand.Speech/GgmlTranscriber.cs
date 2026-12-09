@@ -93,12 +93,23 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
 
         // The model can loop on repeated speech ("uh, uh, or, or"), more often when held back from
         // ending sentences. Native stops the loop and keeps one copy, but the audio after it goes
-        // unheard: decode again without the penalty, and keep what was heard if that loops too.
+        // unheard: decode again without the penalty, then continue from what was heard so the model
+        // picks up after the loop.
         string Decode(SessionHandle session, IReadOnlyList<string> bias)
         {
             var (heard, complete) = RunNative(session, samples, bias, prefix, model.BreakPenalty, cancellationToken);
-            return complete || model.BreakPenalty == 0 ? heard : RunNative(session, samples, bias, prefix, 0, cancellationToken).Text;
+            if (!complete && model.BreakPenalty > 0) (heard, complete) = RunNative(session, samples, bias, prefix, 0, cancellationToken);
+            for (var tries = 0; !complete && tries < 3; tries++)
+            {
+                (var more, complete) = RunNative(session, samples, bias, Joined(prefix, heard), 0, cancellationToken);
+                if (more.Length == 0) break;
+                heard = Joined(heard, more);
+            }
+            return heard;
         }
+
+        static string Joined(string? start, string next) => string.IsNullOrEmpty(start) ? next
+            : next.Length == 0 || ".,?!;:".Contains(next[0]) ? start + next : start + " " + next;
     }
 
     /// <summary>True when two or more dictionary phrases appear back to back in the order they were sent.</summary>
