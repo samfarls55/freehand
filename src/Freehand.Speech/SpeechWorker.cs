@@ -22,15 +22,21 @@ public static class SpeechWorker
         var ack = await WorkerProtocol.ReadAsync(pipe, startup.Token).ConfigureAwait(false);
         if (ack.Kind != "ack") return 2;
         ITranscriber? transcriber = null;
+        // A message read while a transcription ran, waiting for the loop.
+        Task<WorkerMessage>? next = null;
         try
         {
             while (pipe.IsConnected)
             {
-                var message = await WorkerProtocol.ReadAsync(pipe, CancellationToken.None).ConfigureAwait(false);
+                var message = await (next ?? WorkerProtocol.ReadAsync(pipe, CancellationToken.None)).ConfigureAwait(false);
+                next = null;
                 try
                 {
                     switch (message.Kind)
                     {
+                        case "abort":
+                            // Its transcription has already replied.
+                            break;
                         case "load":
                         {
                             if (transcriber is not null) throw new InvalidDataException("Model already loaded");
@@ -53,10 +59,25 @@ public static class SpeechWorker
                                 await ReplyAsync("error", nameof(WorkerFailure.InvalidAudio)).ConfigureAwait(false);
                                 break;
                             }
-                            var text = message.Prefix is null
-                                ? await transcriber.TranscribeAsync(samples, message.BiasPhrases ?? [], CancellationToken.None).ConfigureAwait(false)
-                                : await transcriber.TranscribeAsync(samples, message.BiasPhrases ?? [], message.Prefix, CancellationToken.None).ConfigureAwait(false);
-                            await ReplyAsync("text", text).ConfigureAwait(false);
+                            var model = transcriber;
+                            var work = Task.Run(async () => message.Prefix is null
+                                ? await model.TranscribeAsync(samples, message.BiasPhrases ?? [], CancellationToken.None).ConfigureAwait(false)
+                                : await model.TranscribeAsync(samples, message.BiasPhrases ?? [], message.Prefix, CancellationToken.None).ConfigureAwait(false));
+                            // The client may ask to stop this transcription early while it runs.
+                            next = WorkerProtocol.ReadAsync(pipe, CancellationToken.None);
+                            while (await Task.WhenAny(work, next).ConfigureAwait(false) == next)
+                            {
+                                var interrupt = await next.ConfigureAwait(false);
+                                next = null;
+                                if (interrupt.Kind != "abort")
+                                {
+                                    await work.ConfigureAwait(false);
+                                    throw new InvalidDataException("Request during transcription");
+                                }
+                                if (interrupt.RequestId == message.RequestId) await model.AbortPassAsync().ConfigureAwait(false);
+                                next = WorkerProtocol.ReadAsync(pipe, CancellationToken.None);
+                            }
+                            await ReplyAsync("text", await work.ConfigureAwait(false)).ConfigureAwait(false);
                             break;
                         }
                         case "prepare":

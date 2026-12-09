@@ -197,14 +197,66 @@ public sealed class ProgressiveTranscriptionTests
         await capture.SendAndWaitAsync(Tone(15 * AudioChunk.SampleRate + 320)).WaitAsync(TimeSpan.FromSeconds(2));
         key.Release();
         await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
-        // No bridges: the first segment alone, then every sample so far behind the words that can no longer change.
-        // Every segment queues before the first pass; each still gets its own.
-        speech.Samples.Count.ShouldBe(3);
-        speech.Samples[0].ShouldBeLessThanOrEqualTo(8 * AudioChunk.SampleRate);
+        // No bridges: every sample so far each time, and at the end behind the words that can no longer change.
         speech.Samples.ShouldBeInOrder();
         speech.Samples[^1].ShouldBe(15 * AudioChunk.SampleRate + 640);
-        speech.Prefixes.ShouldBe([null, "We had decided to keep", "We had decided to keep"]);
+        speech.Prefixes[0].ShouldBeNull();
+        speech.Prefixes[^1].ShouldBe("We had decided to keep");
         injector.Injected.ShouldHaveSingleItem().ShouldBe("We had decided to keep the doors open until the new hinges arrive. ");
+    }
+
+    [Fact]
+    public async Task A_model_that_continues_a_prefix_decodes_while_recording_without_changing_the_transcript()
+    {
+        var capture = new QueuedCapture();
+        var speech = new ContinuingSpeech("We had decided to keep the doors open until the new hinges arrive.");
+        var key = new FakeHotkeySource();
+        var injector = new RecordingTextInjector();
+        await using var engine = new DictationEngine(capture, key, speech, injector, () => [],
+            options: new DictationOptions { MaxSegmentSeconds = 2 });
+        key.Press();
+        await capture.SendAndWaitAsync(Tone(3 * AudioChunk.SampleRate)).WaitAsync(TimeSpan.FromSeconds(2));
+        // The first segment is decoded before release, though too short to settle anything.
+        await speech.FirstSegment.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        key.Release();
+        await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
+        speech.Samples.Count.ShouldBeGreaterThan(1);
+        speech.Prefixes.ShouldAllBe(prefix => prefix == null);
+        injector.Injected.ShouldHaveSingleItem().ShouldBe("We had decided to keep the doors open until the new hinges arrive. ");
+    }
+
+    [Fact]
+    public async Task A_model_that_continues_a_prefix_stops_a_drafting_pass_when_the_recording_ends()
+    {
+        var capture = new QueuedCapture();
+        var speech = new ContinuingSpeech("We had decided to keep the doors open until the new hinges arrive.") { HoldFirst = true };
+        var key = new FakeHotkeySource();
+        var injector = new RecordingTextInjector();
+        await using var engine = new DictationEngine(capture, key, speech, injector, () => [],
+            options: new DictationOptions { MaxSegmentSeconds = 2 });
+        key.Press();
+        await capture.SendAndWaitAsync(Tone(3 * AudioChunk.SampleRate)).WaitAsync(TimeSpan.FromSeconds(2));
+        await speech.FirstSegment.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        key.Release();
+        await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
+        speech.Aborts.ShouldBe(1);
+        injector.Injected.ShouldHaveSingleItem().ShouldBe("We had decided to keep the doors open until the new hinges arrive. ");
+    }
+
+    [Fact]
+    public async Task A_model_that_continues_a_prefix_never_hears_more_than_a_worker_accepts()
+    {
+        var capture = new QueuedCapture();
+        var speech = new ContinuingSpeech("We had decided to keep the doors open until the new hinges arrive.");
+        var key = new FakeHotkeySource();
+        await using var engine = new DictationEngine(capture, key, speech, new RecordingTextInjector(), () => [],
+            options: new DictationOptions { MaxSegmentSeconds = 8 });
+        key.Press();
+        await capture.SendAndWaitAsync(Tone(75 * AudioChunk.SampleRate)).WaitAsync(TimeSpan.FromSeconds(2));
+        key.Release();
+        await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
+        speech.Samples.Max().ShouldBeLessThanOrEqualTo(AudioSegmenter.SegmentCeilingSeconds * AudioChunk.SampleRate);
+        speech.Samples[^1].ShouldBeLessThan(30 * AudioChunk.SampleRate);
     }
 
     private static float[] Tone(int samples) => Enumerable.Repeat(0.5f, samples).ToArray();
@@ -246,8 +298,18 @@ public sealed class ProgressiveTranscriptionTests
         internal List<int> Samples { get; } = [];
         internal List<string?> Prefixes { get; } = [];
         internal TaskCompletionSource FirstSegment { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Holds the first pass until it is aborted.
+        internal bool HoldFirst { get; init; }
+        internal int Aborts { get; private set; }
+        private readonly TaskCompletionSource _aborted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool IsReady => true;
         public bool SupportsPrefix => true;
+        public ValueTask AbortPassAsync()
+        {
+            Aborts++;
+            _aborted.TrySetResult();
+            return ValueTask.CompletedTask;
+        }
         public ModelState State => ModelState.Ready;
         public event EventHandler? Changed { add { } remove { } }
         public ValueTask BeginWorkAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
@@ -259,12 +321,13 @@ public sealed class ProgressiveTranscriptionTests
             Decode(samples, null);
         public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, string prefix,
             CancellationToken cancellationToken) => Decode(samples, prefix);
-        private ValueTask<string> Decode(ReadOnlyMemory<float> samples, string? prefix)
+        private async ValueTask<string> Decode(ReadOnlyMemory<float> samples, string? prefix)
         {
             Samples.Add(samples.Length);
             Prefixes.Add(prefix);
-            FirstSegment.TrySetResult();
-            return ValueTask.FromResult(sentence[(prefix?.Length ?? 0)..].TrimStart());
+            var first = FirstSegment.TrySetResult();
+            if (HoldFirst && first) await _aborted.Task;
+            return sentence[(prefix?.Length ?? 0)..].TrimStart();
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

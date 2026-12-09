@@ -107,6 +107,7 @@ internal sealed class ServedSpeech : ISpeechSession
         Active.TranscribeAsync(samples, biasPhrases, cancellationToken);
     /// <inheritdoc />
     public bool SupportsPrefix => Active.SupportsPrefix;
+    public ValueTask AbortPassAsync() => Active.AbortPassAsync();
     /// <inheritdoc />
     public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, string prefix,
         CancellationToken cancellationToken) => Active.TranscribeAsync(samples, biasPhrases, prefix, cancellationToken);

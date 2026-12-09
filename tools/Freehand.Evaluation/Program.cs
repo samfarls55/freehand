@@ -525,6 +525,7 @@ internal sealed class ObservedTranscriber(ISpeechSession speech) : ISpeechSessio
     public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
         => speech.TranscribeAsync(samples, biasPhrases, cancellationToken);
     public bool SupportsPrefix => speech.SupportsPrefix;
+    public ValueTask AbortPassAsync() => speech.AbortPassAsync();
     public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, string prefix,
         CancellationToken cancellationToken) => speech.TranscribeAsync(samples, biasPhrases, prefix, cancellationToken);
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;

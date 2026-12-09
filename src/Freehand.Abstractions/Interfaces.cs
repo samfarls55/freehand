@@ -114,6 +114,12 @@ public interface ITranscriber : IAsyncDisposable
         IReadOnlyList<string> biasPhrases,
         string prefix,
         CancellationToken cancellationToken) => throw new NotSupportedException("This engine doesn't continue a prefix.");
+
+    /// <summary>
+    /// Stops the transcription in flight early, if the engine can; it returns what it wrote so far. Only for a
+    /// transcription whose text the caller will discard.
+    /// </summary>
+    ValueTask AbortPassAsync() => ValueTask.CompletedTask;
 }
 
 /// <summary>

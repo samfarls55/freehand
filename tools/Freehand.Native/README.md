@@ -10,7 +10,7 @@ tokenization and decoding are unchanged.
 The small CMake seam links against the official GGML DLLs instead of rebuilding
 them. There are no hint, upload or diagnostic patches.
 
-`freehand-read5` adds two decoding changes. First, Qwen3-ASR honors the run's transcript
+`freehand-read9` changes decoding. First, Qwen3-ASR honors the run's transcript
 `prefix`. The prefix's tokens are forced after the `language English<asr_text>`
 envelope, so the model continues that text and returns only what follows it. The
 batched path, which doesn't force a prefix, falls back to single runs when one is
@@ -21,8 +21,16 @@ and `!`, at the first token and every step, so the model writes a sentence break
 when it is sure. The model manifest's `BreakPenalty` sets it; 0 leaves decoding
 unchanged. Older callers' `struct_size` leaves it at 0.
 
+It also speeds decoding without changing it. A run's `draft`, text the model will likely
+write after the prefix, is forced after it in the prefill batch. The prefill keeps the
+logits of the draft positions and takes their argmax on the GPU, break penalty included.
+Draft tokens are kept while each is the model's greedy choice, and the decode continues
+from the first that isn't. Qwen3-ASR also polls the session's abort callback between
+decoder steps, so a caller can stop a run whose text it no longer needs; the text so far
+stays readable and the run returns `TRANSCRIBE_ERR_ABORTED`.
+
 [source-manifest.json](source-manifest.json) pins the upstream source archive and
-the combined reader/catalog/CMake/prefix/penalty patch. The [runtime manifest](../../packaging/accuracy-runtime-manifest.json)
+the combined reader/catalog/CMake/prefix/penalty/draft/abort patch. The [runtime manifest](../../packaging/accuracy-runtime-manifest.json)
 pins the official archive, 12 GGML DLLs and all four license files. Its
 `transcribe.dll` entry identifies the selected evaluated build. A fresh local
 source build may have a different PE hash because of toolchain and build paths.
@@ -33,7 +41,7 @@ Studio x64 C++ Build Tools:
 
 ```powershell
 pwsh -File tools/Freehand.Native/prepare.ps1 `
-  -OutputDirectory artifacts/native-cache/transcribe-0.4.1-freehand-read5
+  -OutputDirectory artifacts/native-cache/transcribe-0.4.1-freehand-read9
 ```
 
 `-CMake` and `-Ninja` accept explicit executable paths. `-SourceArchive` and

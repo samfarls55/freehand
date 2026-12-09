@@ -232,7 +232,9 @@ public sealed class DictationEngine : IAsyncDisposable
         {
             SingleReader = true, SingleWriter = true,
         });
-        var audio = new RecordingBuffer(_options.MaxSegmentSeconds, piece => segments.Writer.TryWrite(piece));
+        // Continuation hears across every cut, so it takes no bridges.
+        var continues = _speech.SupportsPrefix;
+        var audio = new RecordingBuffer(_options.MaxSegmentSeconds, piece => { if (!(continues && piece.IsBridge)) segments.Writer.TryWrite(piece); });
         using var decodeStop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var pressAt = Stopwatch.GetTimestamp();
         var load = Task.Run(async () =>
@@ -315,38 +317,76 @@ public sealed class DictationEngine : IAsyncDisposable
     /// while more speech follows it, so a pause at a cut isn't read as a sentence end, and bridges aren't needed.
     /// </summary>
     /// <remarks>
-    /// The transcript's last word and its mark stay open to the next pass, which can hear past them. Segments that
-    /// queue while a pass runs are decoded together. A recording longer than the decoder can hold at once starts a
-    /// new window, joined to the one before like a segment without a bridge.
+    /// <para>
+    /// A pass settles the transcript once six seconds of audio have come since the last one, and at the end. The
+    /// transcript's last eight words and their marks stay open to the next settling pass, which can hear past them.
+    /// </para>
+    /// <para>
+    /// Between those, while no more audio waits, a pass decodes the audio so far and drops the text. The model keeps
+    /// it as a draft for the next pass, which checks the draft in one batch instead of writing it word by word, so
+    /// release leaves only the last moments to write. The transcript is the same with or without these passes, and
+    /// one still running when more audio arrives, or the recording ends, stops early.
+    /// </para>
+    /// <para>
+    /// A recording longer than the decoder can hold at once starts a new window, joined to the one before like a
+    /// segment without a bridge.
+    /// </para>
     /// </remarks>
     private async Task<string> ContinueAsync(ChannelReader<SpeechPiece> pieces, IReadOnlyList<DictionaryEntry> entries,
         CancellationToken cancellationToken)
     {
         var bias = DictionaryCorrector.BiasPhrases(entries, _speech.SupportsBiasPhrase);
         var windows = new List<(string Text, bool IsBridge)>();
-        var audio = new List<float>();
+        // One buffer for the window, so a pass every two seconds doesn't copy the whole recording.
+        var audio = new float[WindowSamples];
+        var heard = 0;
         string text = "";
-        // One pass per segment, even when several have queued, so the passes and their text never depend on timing.
-        await foreach (var piece in pieces.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        var unsettled = 0;
+        // The channel takes one waiting read at a time; a drafting pass watches this one for more audio.
+        var more = pieces.WaitToReadAsync(cancellationToken).AsTask();
+        while (await more.ConfigureAwait(false))
         {
-            if (piece.IsBridge) continue;
-            if (audio.Count > 0 && audio.Count + piece.Audio.Length > WindowSamples)
+            while (pieces.TryRead(out var piece))
             {
-                windows.Add((text, false));
-                audio.Clear(); text = "";
+                if (heard > 0 && heard + piece.Audio.Length > WindowSamples)
+                {
+                    if (unsettled > 0) await SettleAsync().ConfigureAwait(false);
+                    windows.Add((text, false));
+                    heard = 0; text = "";
+                }
+                piece.Audio.Span.CopyTo(audio.AsSpan(heard));
+                heard += piece.Audio.Length;
+                unsettled += piece.Audio.Length;
+                if (unsettled >= SettleSamples) await SettleAsync().ConfigureAwait(false);
             }
-            audio.AddRange(piece.Audio.Span);
-            var heard = SpeechPauses.ShortenPauses(audio.ToArray());
-            var prefix = Settled(text);
-            var next = prefix.Length == 0
-                ? await _speech.TranscribeAsync(heard, bias, cancellationToken).ConfigureAwait(false)
-                : await _speech.TranscribeAsync(heard, bias, prefix, cancellationToken).ConfigureAwait(false);
-            text = next.Length == 0 ? prefix
-                : prefix.Length == 0 || ".,?!;:".Contains(next[0]) ? prefix + next : prefix + " " + next;
+            more = pieces.WaitToReadAsync(cancellationToken).AsTask();
+            if (unsettled == 0 || more.IsCompleted) continue;
+            var draft = PassAsync(Settled(text));
+            // Stopped only while it runs, so the stop can't reach the pass after it.
+            if (await Task.WhenAny(draft, more).ConfigureAwait(false) == more) await _speech.AbortPassAsync().ConfigureAwait(false);
+            await draft.ConfigureAwait(false);
         }
+        if (unsettled > 0) await SettleAsync().ConfigureAwait(false);
         windows.Add((text, false));
         PiecesDecoded?.Invoke(windows);
         return SpeechPauses.Join(windows);
+
+        async Task SettleAsync()
+        {
+            var prefix = Settled(text);
+            var next = await PassAsync(prefix).ConfigureAwait(false);
+            text = next.Length == 0 ? prefix
+                : prefix.Length == 0 || ".,?!;:".Contains(next[0]) ? prefix + next : prefix + " " + next;
+            unsettled = 0;
+        }
+
+        async Task<string> PassAsync(string prefix)
+        {
+            var shortened = SpeechPauses.ShortenPauses(audio.AsMemory(0, heard));
+            return prefix.Length == 0
+                ? await _speech.TranscribeAsync(shortened, bias, cancellationToken).ConfigureAwait(false)
+                : await _speech.TranscribeAsync(shortened, bias, prefix, cancellationToken).ConfigureAwait(false);
+        }
 
         // Everything but the last OpenWords words. The end of the audio so far sounds like the end of a sentence, so
         // marks near it are guesses; the next pass hears what follows and decides them again.
@@ -356,10 +396,11 @@ public sealed class DictationEngine : IAsyncDisposable
             return words.Length <= OpenWords ? "" : string.Join(' ', words[..^OpenWords]);
         }
     }
-    // The decoder's 2,048 tokens hold about 105 seconds of audio with its transcript, after the prompt and the
-    // room left for output.
-    private const int WindowSamples = 90 * AudioChunk.SampleRate;
+    // The longest audio a speech worker accepts. The decoder's 2,048 tokens would hold about 105 seconds with its
+    // transcript, and a shorter window keeps each pass of a long recording quick.
+    private const int WindowSamples = AudioSegmenter.SegmentCeilingSeconds * AudioChunk.SampleRate;
     private const int OpenWords = 8;
+    private const int SettleSamples = 6 * AudioChunk.SampleRate;
     private async Task<string> DecodeAsync(IAsyncEnumerable<SpeechPiece> pieces, IReadOnlyList<DictionaryEntry> entries,
         CancellationToken cancellationToken)
     {
