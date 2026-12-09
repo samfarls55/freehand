@@ -85,16 +85,20 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
         if (_session is null || samples.IsEmpty) return ValueTask.FromResult(string.Empty);
         cancellationToken.ThrowIfCancellationRequested();
         if (_speechPresence?.ContainsSpeech(samples) == false) return ValueTask.FromResult(string.Empty);
-        // Held back from ending sentences, the model can loop on repeated speech ("sure, sure, sure").
-        // That decode stops early, so the segment decodes again without the penalty.
-        var text = RunNative(_session, samples, biasPhrases, prefix, model.BreakPenalty, cancellationToken)
-            ?? RunNative(_session, samples, biasPhrases, prefix, 0, cancellationToken)!;
+        var text = Decode(_session, biasPhrases);
         // Qwen3-ASR reads the dictionary from its system message. On short audio it can
         // return that list instead of the speech, so recognize the segment again without it.
-        if (EchoesVocabulary(text, biasPhrases))
-            text = RunNative(_session, samples, [], prefix, model.BreakPenalty, cancellationToken)
-                ?? RunNative(_session, samples, [], prefix, 0, cancellationToken)!;
+        if (EchoesVocabulary(text, biasPhrases)) text = Decode(_session, []);
         return ValueTask.FromResult(text);
+
+        // The model can loop on repeated speech ("uh, uh, or, or"), more often when held back from
+        // ending sentences. Native stops the loop and keeps one copy, but the audio after it goes
+        // unheard: decode again without the penalty, and keep what was heard if that loops too.
+        string Decode(SessionHandle session, IReadOnlyList<string> bias)
+        {
+            var (heard, complete) = RunNative(session, samples, bias, prefix, model.BreakPenalty, cancellationToken);
+            return complete || model.BreakPenalty == 0 ? heard : RunNative(session, samples, bias, prefix, 0, cancellationToken).Text;
+        }
     }
 
     /// <summary>True when two or more dictionary phrases appear back to back in the order they were sent.</summary>
@@ -122,15 +126,16 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
     [GeneratedRegex(@"[\p{L}\p{N}]+")]
     private static partial Regex WordPattern();
 
-    /// <summary>Null when a decode with a break penalty stopped before the end of the audio.</summary>
+    /// <summary>The transcript, and whether the decode reached the end of the audio rather than stopping on a loop or its budget.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Pinned owned PCM and fixed vocabulary buffers remain alive for the synchronous native ABI call; lengths are bounded by WorkerProtocol.")]
-    private static unsafe string? RunNative(SessionHandle session, ReadOnlyMemory<float> samples,
+    private static unsafe (string Text, bool Complete) RunNative(SessionHandle session, ReadOnlyMemory<float> samples,
         IReadOnlyList<string> biasPhrases, string? prefix, float breakPenalty, CancellationToken cancellationToken)
     {
         Native.RunParamsInit(out var run);
         run.Timestamps = 0;
         var phrases = new IntPtr[biasPhrases.Count];
         var forced = string.IsNullOrWhiteSpace(prefix) ? IntPtr.Zero : Marshal.StringToCoTaskMemUTF8(prefix.Normalize(NormalizationForm.FormC));
+        bool complete;
         try
         {
             for (var i = 0; i < phrases.Length; i++)
@@ -149,11 +154,11 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
                 run.Prefix = forced;
                 run.BreakPenalty = breakPenalty;
                 var status = Native.Run(session, pcm.Pointer, samples.Length, ref run);
-                if (breakPenalty > 0 && status is OutputTruncated or OutputRepetition) return null;
-                Check(status);
+                complete = status is not (OutputTruncated or OutputRepetition);
+                if (complete) Check(status);
             }
             cancellationToken.ThrowIfCancellationRequested();
-            return Marshal.PtrToStringUTF8(Native.FullText(session))?.Trim() ?? string.Empty;
+            return (Marshal.PtrToStringUTF8(Native.FullText(session))?.Trim() ?? string.Empty, complete);
         }
         finally
         {
