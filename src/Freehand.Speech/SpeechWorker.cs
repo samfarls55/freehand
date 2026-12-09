@@ -53,7 +53,9 @@ public static class SpeechWorker
                                 await ReplyAsync("error", nameof(WorkerFailure.InvalidAudio)).ConfigureAwait(false);
                                 break;
                             }
-                            var text = await transcriber.TranscribeAsync(samples, message.BiasPhrases ?? [], CancellationToken.None).ConfigureAwait(false);
+                            var text = message.Prefix is null
+                                ? await transcriber.TranscribeAsync(samples, message.BiasPhrases ?? [], CancellationToken.None).ConfigureAwait(false)
+                                : await transcriber.TranscribeAsync(samples, message.BiasPhrases ?? [], message.Prefix, CancellationToken.None).ConfigureAwait(false);
                             await ReplyAsync("text", text).ConfigureAwait(false);
                             break;
                         }

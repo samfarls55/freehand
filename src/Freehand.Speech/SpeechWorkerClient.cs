@@ -201,7 +201,15 @@ public sealed class SpeechWorkerClient : ISpeechSession
         finally { _gate.Release(); }
     }
     /// <inheritdoc />
-    public async ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
+    public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
+        => Transcribe(samples, biasPhrases, null, cancellationToken);
+    /// <inheritdoc />
+    public bool SupportsPrefix => _models.Manifest.UsesGpu;
+    /// <inheritdoc />
+    public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, string prefix,
+        CancellationToken cancellationToken) => Transcribe(samples, biasPhrases, prefix, cancellationToken);
+    private async ValueTask<string> Transcribe(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, string? prefix,
+        CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -214,7 +222,8 @@ public sealed class SpeechWorkerClient : ISpeechSession
                 var phrases = biasPhrases.Where(SupportsBiasPhrase)
                     .Take(WorkerProtocol.MaxBiasPhrases).ToArray();
                 var started = Stopwatch.GetTimestamp();
-                var response = await RequestAsync("transcribe", null, samples.Length, samples, deadline.Token, phrases).ConfigureAwait(false);
+                var response = await RequestAsync("transcribe", null, samples.Length, samples, deadline.Token, phrases,
+                    prefix: prefix).ConfigureAwait(false);
                 if (response.Kind != "text") throw new InvalidDataException("Unexpected transcription reply");
                 LastInferenceTime = Stopwatch.GetElapsedTime(started);
                 return response.Value ?? string.Empty;
@@ -231,9 +240,9 @@ public sealed class SpeechWorkerClient : ISpeechSession
         finally { _gate.Release(); }
     }
     private async Task<WorkerMessage> RequestAsync(string kind, string? value, int count, ReadOnlyMemory<float> samples, CancellationToken token,
-        string[]? biasPhrases = null, ModelManifest? model = null)
+        string[]? biasPhrases = null, ModelManifest? model = null, string? prefix = null)
     {
-        var request = new WorkerMessage(WorkerProtocol.Version, Guid.NewGuid(), kind, value, count, BiasPhrases: biasPhrases, Model: model);
+        var request = new WorkerMessage(WorkerProtocol.Version, Guid.NewGuid(), kind, value, count, BiasPhrases: biasPhrases, Model: model, Prefix: prefix);
         var pipe = _pipe ?? throw new IOException("Worker disconnected");
         await WorkerProtocol.WriteAsync(pipe, request, token).ConfigureAwait(false);
         if (count > 0) await WorkerProtocol.WriteAudioAsync(pipe, samples, token).ConfigureAwait(false);

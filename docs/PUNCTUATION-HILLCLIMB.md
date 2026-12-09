@@ -305,8 +305,8 @@ head with repair at `T` = 0.90; speech settings unchanged. Phases 4 and 5 kept n
 | | candidate | 10.37 | 1.70 | 1.11 | 85.25% | 73.3% |
 | Earnings-22 tuning (298 clips, replay) | baseline | 11.98 | 2.15 | 1.18 | 86.32% | 79.5% |
 | | candidate | 11.62 | 1.92 | 1.24 | 86.43% | 77.1% |
-| Own-voice tuning (119 clips) | baseline | 3.97 | 0.69 | 0.39 | 95.66% | 60.0% of 10 |
-| | candidate | 3.97 | 0.69 | 0.39 | 95.66% | 60.0% of 10 |
+| Own-voice tuning (119 clips) | baseline | 3.97 | 0.69 | 0.39 | 95.45% | 60.0% of 10 |
+| | candidate | 3.97 | 0.69 | 0.39 | 95.45% | 60.0% of 10 |
 | Own-voice held-out | – | not built: `%LOCALAPPDATA%\Freehand\tuning` holds 0 recordings, 40 needed | | | | |
 
 One held-out clip, `e22-4351517-0087`, fails in both runs with the native error of #70 and scores as empty.
@@ -371,3 +371,4 @@ unless the change column says otherwise.
 | 18 | 2026-12-08 | 6 | Freeze. Candidate: commit `76709f7` (i5 punctuation head, repair at `T` = 0.90). `cleanup-tagger.bin` SHA-256 `015215f451e5a953139670806d5a2d43ea412fb1c80843f2ca1f18c6daf0e121`. Speech settings as on `main`: Qwen3-ASR 1.7B Q4, pauses kept at 25 frames, bridges on, no context prompt. Word scorer `score_reports.py` SHA-256 `99d9a2694f1308b0ace16282268dc5f9a73a5bffd0c853fee19f07fd982f7235`; punctuation scorer `score_punctuation.py` SHA-256 `33b68fbeb001d59ed9b052953e61eec071d8786521906a266e5c2fb6ebfe4793`. Baseline: `8afda85` (text stages as on `main`) | – | – | – | – | – | – |
 | 19 | 2026-12-08 | 6 | Public held-out, baseline `8afda85` (one run). `e22-4351517-0087` fails (#70) | Earnings-22 held-out | 10.51 | 1.87 | 1.02 | 85.20% | – |
 | 20 | 2026-12-08 | 6 | Public held-out, candidate `76709f7` (one run). Bootstrap PES reduction 1.3%, 95% interval −0.07 to +0.35 per 100 words: includes zero, so the candidate is rejected. Own-voice set not built: 0 recordings of the 40 needed. See [Results](#results) | Earnings-22 held-out | 10.37 | 1.70 | 1.11 | 85.25% | rejected |
+| 21 | 2026-12-08 | 7 | c1: continuation decoding. Native runtime `freehand-read3` forces a transcript prefix after Qwen3-ASR's `language English<asr_text>`. Each time segments arrive, `DictationEngine.ContinueAsync` re-decodes all the audio so far (pauses shortened, 90 s windows) with the transcript so far minus its last word as the prefix; the model writes only what follows. No bridges, so no cut ever ends a sentence. Segments that queue during a pass decode together. `DecoderContext` 2048 (1024 failed on clips near 60 s). Decode `DATA/runs/e22-tuning-continue`, i5 at `T` = 0.90, against i5's 11.623: false breaks −65%, missed −33%, word accuracy +0.81 points; clips of 10 s or more with a false break 77.1% → 37.7%. A whole-clip decode, the ceiling for removing cuts, scores 6.861. Own-voice tuning gate run: PES 3.97 → 2.32, false breaks 0.69 → 0.39 per 100, missed 0.39 → 0.10, final word accuracy 95.45% → 95.73%, 2 of 10 long clips with a false break (was 6); latency p95 + reserve 519 / 832 / 1,164 ms at 10 / 30 / 60 s (main: 506 / 557 / 830), memory 624 MB; `silence` 0 of 3 produce text | Earnings-22 tuning | 7.102 | 0.681 | 0.833 | 87.24% | yes |

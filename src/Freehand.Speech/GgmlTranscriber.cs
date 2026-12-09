@@ -56,14 +56,14 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
         // native graphs rebuild for the actual request size.
         // Run directly: the speech-presence guard correctly rejects this input.
         // The result stays inside initialization; every user request resets state.
-        _ = RunNative(_session, new float[AudioChunk.SampleRate], [], cancellationToken);
+        _ = RunNative(_session, new float[AudioChunk.SampleRate], [], null, cancellationToken);
         return ValueTask.FromResult(true);
     }
 
     internal ValueTask PrepareAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _ = RunNative(_session ?? throw new InvalidOperationException("GPU model not ready"), PreparationSamples, [], cancellationToken);
+        _ = RunNative(_session ?? throw new InvalidOperationException("GPU model not ready"), PreparationSamples, [], null, cancellationToken);
         return ValueTask.CompletedTask;
     }
 
@@ -71,14 +71,24 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
 
     public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples,
         IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
+        => Transcribe(samples, biasPhrases, null, cancellationToken);
+
+    public bool SupportsPrefix => true;
+
+    public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples,
+        IReadOnlyList<string> biasPhrases, string prefix, CancellationToken cancellationToken)
+        => Transcribe(samples, biasPhrases, prefix, cancellationToken);
+
+    private ValueTask<string> Transcribe(ReadOnlyMemory<float> samples,
+        IReadOnlyList<string> biasPhrases, string? prefix, CancellationToken cancellationToken)
     {
         if (_session is null || samples.IsEmpty) return ValueTask.FromResult(string.Empty);
         cancellationToken.ThrowIfCancellationRequested();
         if (_speechPresence?.ContainsSpeech(samples) == false) return ValueTask.FromResult(string.Empty);
-        var text = RunNative(_session, samples, biasPhrases, cancellationToken);
+        var text = RunNative(_session, samples, biasPhrases, prefix, cancellationToken);
         // Qwen3-ASR reads the dictionary from its system message. On short audio it can
         // return that list instead of the speech, so recognize the segment again without it.
-        if (EchoesVocabulary(text, biasPhrases)) text = RunNative(_session, samples, [], cancellationToken);
+        if (EchoesVocabulary(text, biasPhrases)) text = RunNative(_session, samples, [], prefix, cancellationToken);
         return ValueTask.FromResult(text);
     }
 
@@ -99,21 +109,22 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
             if (run >= 2) return true;
         }
         return false;
-
-        static string[] Words(string value) => WordPattern().Matches(value.Normalize(NormalizationForm.FormC))
-            .Select(m => m.Value.ToLowerInvariant()).ToArray();
     }
+
+    private static string[] Words(string value) => WordPattern().Matches(value.Normalize(NormalizationForm.FormC))
+        .Select(m => m.Value.ToLowerInvariant()).ToArray();
 
     [GeneratedRegex(@"[\p{L}\p{N}]+")]
     private static partial Regex WordPattern();
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Pinned owned PCM and fixed vocabulary buffers remain alive for the synchronous native ABI call; lengths are bounded by WorkerProtocol.")]
     private static unsafe string RunNative(SessionHandle session, ReadOnlyMemory<float> samples,
-        IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
+        IReadOnlyList<string> biasPhrases, string? prefix, CancellationToken cancellationToken)
     {
         Native.RunParamsInit(out var run);
         run.Timestamps = 0;
         var phrases = new IntPtr[biasPhrases.Count];
+        var forced = string.IsNullOrWhiteSpace(prefix) ? IntPtr.Zero : Marshal.StringToCoTaskMemUTF8(prefix.Normalize(NormalizationForm.FormC));
         try
         {
             for (var i = 0; i < phrases.Length; i++)
@@ -129,12 +140,17 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
                 run.Vocabulary = (IntPtr)vocabulary;
                 run.VocabularyCount = phrases.Length;
                 run.Language = (IntPtr)language;
+                run.Prefix = forced;
                 Check(Native.Run(session, pcm.Pointer, samples.Length, ref run));
             }
             cancellationToken.ThrowIfCancellationRequested();
             return Marshal.PtrToStringUTF8(Native.FullText(session))?.Trim() ?? string.Empty;
         }
-        finally { foreach (var phrase in phrases) Marshal.FreeCoTaskMem(phrase); }
+        finally
+        {
+            foreach (var phrase in phrases) Marshal.FreeCoTaskMem(phrase);
+            Marshal.FreeCoTaskMem(forced);
+        }
     }
 
     public ValueTask DisposeAsync()

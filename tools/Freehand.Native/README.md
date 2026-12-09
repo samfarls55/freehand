@@ -8,11 +8,17 @@ types, dimensions and storage layout are preserved. Recognition graph math,
 tokenization and decoding are unchanged.
 
 The small CMake seam links against the official GGML DLLs instead of rebuilding
-them. There are no hint, upload or diagnostic patches. The public C ABI remains
-0.4.1; the source build identifies its loading changes as `freehand-read2`.
+them. There are no hint, upload or diagnostic patches.
+
+`freehand-read3` adds one decoding change: Qwen3-ASR honors the run's transcript
+`prefix`. The prefix's tokens are forced after the `language English<asr_text>`
+envelope, so the model continues that text and returns only what follows it. The
+batched path, which doesn't force a prefix, falls back to single runs when one is
+set. Transcription uses it to decode a recording by continuation (see
+`DictationEngine.ContinueAsync`). The public C ABI remains 0.4.1.
 
 [source-manifest.json](source-manifest.json) pins the upstream source archive and
-the combined reader/catalog/CMake patch. The [runtime manifest](../../packaging/accuracy-runtime-manifest.json)
+the combined reader/catalog/CMake/prefix patch. The [runtime manifest](../../packaging/accuracy-runtime-manifest.json)
 pins the official archive, 12 GGML DLLs and all four license files. Its
 `transcribe.dll` entry identifies the selected evaluated build. A fresh local
 source build may have a different PE hash because of toolchain and build paths.
@@ -23,7 +29,7 @@ Studio x64 C++ Build Tools:
 
 ```powershell
 pwsh -File tools/Freehand.Native/prepare.ps1 `
-  -OutputDirectory artifacts/native-cache/transcribe-0.4.1-freehand-read2
+  -OutputDirectory artifacts/native-cache/transcribe-0.4.1-freehand-read3
 ```
 
 `-CMake` and `-Ninja` accept explicit executable paths. `-SourceArchive` and
@@ -37,7 +43,7 @@ Reuse verifies the source/archive/patch pins and every recorded output before
 resolving compiler tools. The official GGML and license hashes must still match
 the checked-in pins. Stock `transcribe.dll` is rejected as the reader variant.
 Use `-VerifyOnly` to validate an existing cache without building or downloading.
-The earlier `freehand-read1` cache remains separate and is not overwritten.
+Earlier `freehand-read1` and `freehand-read2` caches remain separate and are not overwritten.
 
 The catalog change was checked against all 709 tensors of the selected Qwen 1.7B
 model and preserved byte-identical native transcripts on 224 prior selection

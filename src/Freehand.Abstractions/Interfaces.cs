@@ -96,6 +96,24 @@ public interface ITranscriber : IAsyncDisposable
         ReadOnlyMemory<float> samples,
         IReadOnlyList<string> biasPhrases,
         CancellationToken cancellationToken);
+
+    /// <summary>True when <see cref="TranscribeAsync(ReadOnlyMemory{float}, IReadOnlyList{string}, string, CancellationToken)"/>
+    /// continues a transcript prefix.</summary>
+    bool SupportsPrefix => false;
+
+    /// <summary>Transcribes audio whose opening words are already known, returning only what follows them.</summary>
+    /// <param name="samples">16 kHz mono float, in [-1, 1], from the start of the recording.</param>
+    /// <param name="biasPhrases">Dictionary terms, as above.</param>
+    /// <param name="prefix">
+    /// The transcript of the audio's opening, which the model continues instead of transcribing again. Its last
+    /// mark is left off, so the model decides the punctuation there with the audio after it in view.
+    /// </param>
+    /// <param name="cancellationToken">Cancels a transcription in flight.</param>
+    ValueTask<string> TranscribeAsync(
+        ReadOnlyMemory<float> samples,
+        IReadOnlyList<string> biasPhrases,
+        string prefix,
+        CancellationToken cancellationToken) => throw new NotSupportedException("This engine doesn't continue a prefix.");
 }
 
 /// <summary>

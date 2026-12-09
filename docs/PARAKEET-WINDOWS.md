@@ -76,6 +76,12 @@ with a subject pronoun ("filling it in, I just said") becomes a period. Release
 drains capture and finishes the tail before correcting and inserting the whole transcript.
 One retained recording supports retry without repeating delivery.
 
+The GPU model skips bridges and uses continuation decoding. Each time pieces complete, it
+decodes all the audio so far again, up to 90 seconds at a time, and is handed the
+transcript so far minus its last word as the start of its answer. It writes only what
+follows, so no cut ends a sentence, and it hears every word with everything said before
+it. Pieces that complete during a pass decode together in the next one.
+
 Dictionary bias phrases cross the authenticated worker pipe with each segment.
 The worker creates a fresh native context graph for that request, using enabled
 terms and correction targets. Clearing or editing the dictionary changes the

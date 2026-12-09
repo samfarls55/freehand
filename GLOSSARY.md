@@ -20,6 +20,10 @@ _Avoid_: Mask, token
 The cleanup step that changes a word's following mark (none, comma, sentence break, question mark) where the cleanup model is confident the speech model got it wrong.
 _Avoid_: Punctuation fix, re-punctuation
 
+**Continuation decoding**:
+Decoding all the audio so far each time a segment completes, with the transcript so far (minus its last word) forced as the start of the model's answer, so the model writes only what follows.
+_Avoid_: Re-decoding, prefix decoding
+
 **False break**:
 A sentence break (period, `?` or `!`) where the speaker didn't end a sentence, usually at a pause or a segment cut.
 _Avoid_: Spurious period

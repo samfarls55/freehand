@@ -295,8 +295,74 @@ public sealed class DictationEngine : IAsyncDisposable
         Task<bool> load, IReadOnlyList<DictionaryEntry> entries, CancellationToken cancellationToken)
     {
         if (!await load.ConfigureAwait(false)) throw new InvalidOperationException("Model unavailable");
+        if (_speech.SupportsPrefix) return await ContinueAsync(pieces, entries, cancellationToken).ConfigureAwait(false);
         return await DecodeAsync(pieces.ReadAllAsync(cancellationToken), entries, cancellationToken).ConfigureAwait(false);
     }
+    // Decodes a retained recording again after a failure, in one pass where the model continues a prefix.
+    private Task<string> RedecodeAsync(IReadOnlyList<ReadOnlyMemory<float>> segments, IReadOnlyList<DictionaryEntry> entries,
+        CancellationToken cancellationToken)
+    {
+        if (!_speech.SupportsPrefix) return DecodeAsync(SpeechPauses.Pieces(segments).ToAsyncEnumerable(), entries, cancellationToken);
+        var pieces = Channel.CreateUnbounded<SpeechPiece>();
+        foreach (var segment in segments) pieces.Writer.TryWrite(new SpeechPiece(segment, false));
+        pieces.Writer.Complete();
+        return ContinueAsync(pieces.Reader, entries, cancellationToken);
+    }
+
+    /// <summary>
+    /// Decodes a recording by continuation: each time segments arrive, the model hears all the audio so far and
+    /// continues the transcript of what came before. A segment's end is then never the end of the model's audio
+    /// while more speech follows it, so a pause at a cut isn't read as a sentence end, and bridges aren't needed.
+    /// </summary>
+    /// <remarks>
+    /// The transcript's last word and its mark stay open to the next pass, which can hear past them. Segments that
+    /// queue while a pass runs are decoded together. A recording longer than the decoder can hold at once starts a
+    /// new window, joined to the one before like a segment without a bridge.
+    /// </remarks>
+    private async Task<string> ContinueAsync(ChannelReader<SpeechPiece> pieces, IReadOnlyList<DictionaryEntry> entries,
+        CancellationToken cancellationToken)
+    {
+        var bias = DictionaryCorrector.BiasPhrases(entries, _speech.SupportsBiasPhrase);
+        var windows = new List<(string Text, bool IsBridge)>();
+        var audio = new List<float>();
+        string text = "";
+        while (await pieces.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var added = false;
+            while (pieces.TryRead(out var piece))
+            {
+                if (piece.IsBridge) continue;
+                if (audio.Count > 0 && audio.Count + piece.Audio.Length > WindowSamples)
+                {
+                    windows.Add((text, false));
+                    audio.Clear(); text = "";
+                }
+                audio.AddRange(piece.Audio.Span);
+                added = true;
+            }
+            if (!added) continue;
+            var heard = SpeechPauses.ShortenPauses(audio.ToArray());
+            var prefix = Settled(text);
+            var next = prefix.Length == 0
+                ? await _speech.TranscribeAsync(heard, bias, cancellationToken).ConfigureAwait(false)
+                : await _speech.TranscribeAsync(heard, bias, prefix, cancellationToken).ConfigureAwait(false);
+            text = next.Length == 0 ? prefix
+                : prefix.Length == 0 || ".,?!;:".Contains(next[0]) ? prefix + next : prefix + " " + next;
+        }
+        windows.Add((text, false));
+        PiecesDecoded?.Invoke(windows);
+        return SpeechPauses.Join(windows);
+
+        // Everything but the last word: the end of the audio so far may cut it short, and its mark is a guess.
+        static string Settled(string transcript)
+        {
+            var end = transcript.TrimEnd().LastIndexOf(' ');
+            return end < 0 ? "" : transcript[..end].TrimEnd();
+        }
+    }
+    // The decoder's 2,048 tokens hold about 105 seconds of audio with its transcript, after the prompt and the
+    // room left for output.
+    private const int WindowSamples = 90 * AudioChunk.SampleRate;
     private async Task<string> DecodeAsync(IAsyncEnumerable<SpeechPiece> pieces, IReadOnlyList<DictionaryEntry> entries,
         CancellationToken cancellationToken)
     {
@@ -332,7 +398,7 @@ public sealed class DictationEngine : IAsyncDisposable
                 var loaded = await _speech.LoadAsync(_lifetime.Token).ConfigureAwait(false);
                 if (!loaded) throw new InvalidOperationException("Model unavailable");
                 SetState(DictationState.Transcribing);
-                raw = await DecodeAsync(SpeechPauses.Pieces(job.Audio).ToAsyncEnumerable(), job.Entries, _lifetime.Token).ConfigureAwait(false);
+                raw = await RedecodeAsync(job.Audio, job.Entries, _lifetime.Token).ConfigureAwait(false);
                 break;
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { throw; }

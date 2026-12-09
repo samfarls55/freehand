@@ -184,6 +184,31 @@ public sealed class ProgressiveTranscriptionTests
         engine.LastResult!.AudioDuration.ShouldBe(TimeSpan.FromSeconds(16));
     }
 
+    [Fact]
+    public async Task A_model_that_continues_a_prefix_redecodes_all_the_audio_and_keeps_the_settled_words()
+    {
+        var capture = new QueuedCapture();
+        var speech = new ContinuingSpeech("We had decided to keep the doors open.");
+        var key = new FakeHotkeySource();
+        var injector = new RecordingTextInjector();
+        await using var engine = new DictationEngine(capture, key, speech, injector, () => [],
+            options: new DictationOptions { MaxSegmentSeconds = 8 });
+        key.Press();
+        capture.Send(Tone(8 * AudioChunk.SampleRate + 320));
+        await speech.FirstSegment.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        capture.Send(Tone(7 * AudioChunk.SampleRate));
+        key.Release();
+        await LifecycleTests.WaitUntilAsync(() => engine.State == DictationState.Idle);
+        // No bridges: the first segment alone, then every sample so far behind the words that can no longer change.
+        speech.Samples.Count.ShouldBeGreaterThan(1);
+        speech.Samples[0].ShouldBeLessThanOrEqualTo(8 * AudioChunk.SampleRate);
+        speech.Samples.ShouldBeInOrder();
+        speech.Samples[^1].ShouldBe(15 * AudioChunk.SampleRate + 640);
+        speech.Prefixes[0].ShouldBeNull();
+        speech.Prefixes[1].ShouldBe("We had decided to keep the doors");
+        injector.Injected.ShouldHaveSingleItem().ShouldBe("We had decided to keep the doors open. ");
+    }
+
     private static float[] Tone(int samples) => Enumerable.Repeat(0.5f, samples).ToArray();
 
     private sealed class QueuedCapture : IAudioCapture
@@ -213,6 +238,35 @@ public sealed class ProgressiveTranscriptionTests
             // Preserve the capture callback that arrives while the device stops.
             yield return new AudioChunk(Tone(320));
             IsCapturing = false;
+        }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    /// <summary>Hears the whole sentence in any audio and writes whatever follows the prefix.</summary>
+    private sealed class ContinuingSpeech(string sentence) : ISpeechSession
+    {
+        internal List<int> Samples { get; } = [];
+        internal List<string?> Prefixes { get; } = [];
+        internal TaskCompletionSource FirstSegment { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool IsReady => true;
+        public bool SupportsPrefix => true;
+        public ModelState State => ModelState.Ready;
+        public event EventHandler? Changed { add { } remove { } }
+        public ValueTask BeginWorkAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        public void FinishWork() { }
+        public void SetIdleTimeout(TimeSpan timeout) { }
+        public ValueTask<bool> LoadAsync(CancellationToken cancellationToken) => ValueTask.FromResult(true);
+        public ValueTask ResetAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken) =>
+            Decode(samples, null);
+        public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, string prefix,
+            CancellationToken cancellationToken) => Decode(samples, prefix);
+        private ValueTask<string> Decode(ReadOnlyMemory<float> samples, string? prefix)
+        {
+            Samples.Add(samples.Length);
+            Prefixes.Add(prefix);
+            FirstSegment.TrySetResult();
+            return ValueTask.FromResult(sentence[(prefix?.Length ?? 0)..].TrimStart());
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
