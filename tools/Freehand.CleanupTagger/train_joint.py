@@ -58,7 +58,7 @@ def load(paths):
 
 punct = load(ARGS.train)
 deletion = load([ARGS.deletion])
-rng.shuffle(deletion)  # NOSONAR: a seeded shuffle for training, not security
+rng.shuffle(deletion)
 deletion = [{"tokens": r["tokens"], "punct": [-100] * len(r["tokens"])} for r in deletion[:ARGS.deletion_rows]]
 train = punct + deletion
 print("rows", len(punct), "punctuation +", len(deletion), "deletion", flush=True)
