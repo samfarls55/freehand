@@ -76,6 +76,26 @@ with a subject pronoun ("filling it in, I just said") becomes a period. Release
 drains capture and finishes the tail before correcting and inserting the whole transcript.
 One retained recording supports retry without repeating delivery.
 
+The GPU model skips bridges and uses continuation decoding, on pieces of at most two
+seconds. Once six seconds of audio have come since the last settling pass, and at release,
+it decodes all the audio so far again, up to 60 seconds at a time (the most a worker
+accepts), and is handed the transcript so far minus its last eight words as the start of
+its answer. It writes only what follows, so no cut ends a sentence, and it hears every word
+with everything said before it. The model manifest's `BreakPenalty` lowers the score of
+sentence-end marks while the model decodes, so it ends a sentence only when it is sure
+rather than at every pause. Held back like this, it can loop on repeated speech ("sure,
+sure, sure"); the audio decodes again without the penalty, then continues from what it
+heard.
+
+Between settling passes, while no more audio waits, a drafting pass decodes the audio so
+far and the engine drops its text. The worker keeps the last transcript and hands what it
+wrote past the next prefix to native as a draft. Native checks the draft's tokens in the
+prefill batch and keeps them while each is the model's own greedy choice, so the result
+is the same as without the draft, and release leaves only the last moments to write. A
+drafting pass still running when more audio arrives or the recording ends is aborted:
+the client sends `abort` with the request's id, and native stops between decoder steps.
+The text never depends on timing, only the speed does.
+
 Dictionary bias phrases cross the authenticated worker pipe with each segment.
 The worker creates a fresh native context graph for that request, using enabled
 terms and correction targets. Clearing or editing the dictionary changes the

@@ -61,6 +61,36 @@ public sealed class BootstrapTests
         Assert.Throws<InvalidDataException>(() => PairedBootstrap.Compare(baseline, Report(("a", 10, 1)), 1, 100));
     }
 
+    [Fact]
+    public void The_punctuation_metric_compares_each_clips_punctuation_error_score_numerator()
+    {
+        // Every clip: 20 words, numerator 3 before and 1.5 after (a half-weight comma error is fractional).
+        var baseline = PunctuationReport(("a", 20, 3), ("b", 20, 3));
+        var candidate = PunctuationReport(("a", 20, 1.5), ("b", 20, 1.5));
+
+        var result = PairedBootstrap.Compare(baseline, candidate, seed: 3, resamples: 1_000, metric: "punctuation");
+
+        Assert.Equal("punctuation", result.Metric);
+        Assert.Equal(40, result.ReferenceWords);
+        Assert.Equal(6, result.BaselineErrors, 9);
+        Assert.Equal(3, result.CandidateErrors, 9);
+        Assert.Equal(0.075, result.Lower, 9);
+        Assert.True(result.ExcludesZero);
+    }
+
+    private static JsonElement PunctuationReport(params (string Id, int Words, double Numerator)[] clips) =>
+        JsonSerializer.SerializeToElement(new
+        {
+            Punctuation = new
+            {
+                Clips = clips.Select(clip => new
+                {
+                    clip.Id,
+                    Final = new { referenceWords = clip.Words, numerator = clip.Numerator },
+                }),
+            },
+        });
+
     private static JsonElement Report(params (string Id, int Words, int Errors)[] clips) =>
         JsonSerializer.SerializeToElement(new
         {

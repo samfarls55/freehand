@@ -84,7 +84,7 @@ function Initialize-FreehandNativeRuntime([string]$RuntimeSource) {
         & $prepare -OutputDirectory $RuntimeSource -VerifyOnly | Out-Host
         return (Resolve-Path -LiteralPath $RuntimeSource).Path
     }
-    $RuntimeSource = Join-Path $projectRoot 'artifacts/native-cache/transcribe-0.4.1-freehand-read2'
+    $RuntimeSource = Join-Path $projectRoot 'artifacts/native-cache/transcribe-0.4.1-freehand-read9'
     & $prepare -OutputDirectory $RuntimeSource | Out-Host
     return $RuntimeSource
 }

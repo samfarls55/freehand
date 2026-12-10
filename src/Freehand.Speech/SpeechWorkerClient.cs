@@ -19,6 +19,9 @@ public sealed class SpeechWorkerClient : ISpeechSession
     private readonly WorkerOptions _options;
     private readonly Action<Guid, string>? _reportFailure;
     private readonly SemaphoreSlim _gate = new(1);
+    // Requests hold the gate; an abort can arrive while one runs, so writes to the pipe take this too.
+    private readonly SemaphoreSlim _writing = new(1);
+    private Guid? _transcribing;
     private readonly object _idleSync = new();
     private readonly TimeProvider _time;
     private NamedPipeServerStream? _pipe;
@@ -43,6 +46,7 @@ public sealed class SpeechWorkerClient : ISpeechSession
     public TimeSpan LastLoadTime { get; private set; }
     /// <summary>Most recent successful transcription request duration, including IPC.</summary>
     public TimeSpan LastInferenceTime { get; private set; }
+    private long _lastTranscribed;
     /// <summary>Successful background preparations for local engineering measurements.</summary>
     public long PreparationCount => Interlocked.Read(ref _preparationCount);
     /// <inheritdoc />
@@ -119,26 +123,30 @@ public sealed class SpeechWorkerClient : ISpeechSession
                 await _gate.WaitAsync(source.Token).ConfigureAwait(false);
                 try
                 {
-                    // FinishWork cancels waits between requests, never an in-flight pipe
-                    // read. Bound that read separately so Quit cannot wait a full segment.
-                    using var deadline = new CancellationTokenSource(_options.ShutdownTimeout);
-                    try
+                    // A recent decode has kept the GPU ready, and a preparation running at release would delay the last one.
+                    if (_time.GetElapsedTime(_lastTranscribed) >= TimeSpan.FromSeconds(1))
                     {
-                        Task<WorkerMessage> request;
-                        lock (_idleSync)
+                        // FinishWork cancels waits between requests, never an in-flight pipe
+                        // read. Bound that read separately so Quit cannot wait a full segment.
+                        using var deadline = new CancellationTokenSource(_options.ShutdownTimeout);
+                        try
                         {
-                            if (_disposed || _active == 0 || source.IsCancellationRequested || !IsReady) return;
-                            request = RequestAsync("prepare", null, 0, default, deadline.Token);
+                            Task<WorkerMessage> request;
+                            lock (_idleSync)
+                            {
+                                if (_disposed || _active == 0 || source.IsCancellationRequested || !IsReady) return;
+                                request = RequestAsync("prepare", null, 0, default, deadline.Token);
+                            }
+                            var response = await request.ConfigureAwait(false);
+                            if (response.Kind != "prepared") throw new InvalidDataException("Unexpected preparation reply");
+                            Interlocked.Increment(ref _preparationCount);
                         }
-                        var response = await request.ConfigureAwait(false);
-                        if (response.Kind != "prepared") throw new InvalidDataException("Unexpected preparation reply");
-                        Interlocked.Increment(ref _preparationCount);
-                    }
-                    catch (Exception)
-                    {
-                        await StopWorkerAsync().ConfigureAwait(false);
-                        SetState(ModelState.Failed);
-                        return;
+                        catch (Exception)
+                        {
+                            await StopWorkerAsync().ConfigureAwait(false);
+                            SetState(ModelState.Failed);
+                            return;
+                        }
                     }
                 }
                 finally { _gate.Release(); }
@@ -201,7 +209,27 @@ public sealed class SpeechWorkerClient : ISpeechSession
         finally { _gate.Release(); }
     }
     /// <inheritdoc />
-    public async ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
+    public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
+        => Transcribe(samples, biasPhrases, null, cancellationToken);
+    /// <inheritdoc />
+    public bool SupportsPrefix => _models.Manifest.UsesGpu;
+    /// <inheritdoc />
+    public async ValueTask AbortPassAsync()
+    {
+        await _writing.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            // The worker ignores an abort that arrives after its transcription replied.
+            if (_transcribing is { } request && _pipe is { } pipe)
+                await WorkerProtocol.WriteAsync(pipe, new WorkerMessage(WorkerProtocol.Version, request, "abort"), CancellationToken.None).ConfigureAwait(false);
+        }
+        finally { _writing.Release(); }
+    }
+    /// <inheritdoc />
+    public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, string prefix,
+        CancellationToken cancellationToken) => Transcribe(samples, biasPhrases, prefix, cancellationToken);
+    private async ValueTask<string> Transcribe(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, string? prefix,
+        CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -214,9 +242,11 @@ public sealed class SpeechWorkerClient : ISpeechSession
                 var phrases = biasPhrases.Where(SupportsBiasPhrase)
                     .Take(WorkerProtocol.MaxBiasPhrases).ToArray();
                 var started = Stopwatch.GetTimestamp();
-                var response = await RequestAsync("transcribe", null, samples.Length, samples, deadline.Token, phrases).ConfigureAwait(false);
+                var response = await RequestAsync("transcribe", null, samples.Length, samples, deadline.Token, phrases,
+                    prefix: prefix).ConfigureAwait(false);
                 if (response.Kind != "text") throw new InvalidDataException("Unexpected transcription reply");
                 LastInferenceTime = Stopwatch.GetElapsedTime(started);
+                _lastTranscribed = _time.GetTimestamp();
                 return response.Value ?? string.Empty;
             }
             catch (OperationCanceledException)
@@ -231,13 +261,22 @@ public sealed class SpeechWorkerClient : ISpeechSession
         finally { _gate.Release(); }
     }
     private async Task<WorkerMessage> RequestAsync(string kind, string? value, int count, ReadOnlyMemory<float> samples, CancellationToken token,
-        string[]? biasPhrases = null, ModelManifest? model = null)
+        string[]? biasPhrases = null, ModelManifest? model = null, string? prefix = null)
     {
-        var request = new WorkerMessage(WorkerProtocol.Version, Guid.NewGuid(), kind, value, count, BiasPhrases: biasPhrases, Model: model);
+        var request = new WorkerMessage(WorkerProtocol.Version, Guid.NewGuid(), kind, value, count, BiasPhrases: biasPhrases, Model: model, Prefix: prefix);
         var pipe = _pipe ?? throw new IOException("Worker disconnected");
-        await WorkerProtocol.WriteAsync(pipe, request, token).ConfigureAwait(false);
-        if (count > 0) await WorkerProtocol.WriteAudioAsync(pipe, samples, token).ConfigureAwait(false);
+        await _writing.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await WorkerProtocol.WriteAsync(pipe, request, token).ConfigureAwait(false);
+            if (count > 0) await WorkerProtocol.WriteAudioAsync(pipe, samples, token).ConfigureAwait(false);
+            if (kind == "transcribe") _transcribing = request.RequestId;
+        }
+        finally { _writing.Release(); }
         var response = await WorkerProtocol.ReadAsync(pipe, token).ConfigureAwait(false);
+        await _writing.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        _transcribing = null;
+        _writing.Release();
         // A reply from any obsolete request cannot reach delivery.
         if (response.RequestId != request.RequestId) throw new InvalidDataException("Obsolete worker reply");
         if (response.Kind == "error")

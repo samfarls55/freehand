@@ -13,6 +13,11 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
 {
     private static readonly float[] PreparationSamples = new float[AudioChunk.SampleRate];
     private SessionHandle? _session;
+    // The last transcript decoded, prefix included.
+    private string _heard = "";
+    // Set to stop the run in flight between decoder steps; each transcription clears it.
+    private volatile bool _abort;
+    private GCHandle _self;
     private ParakeetHotwords? _hotwords;
     private SpeechPresenceDetector? _speechPresence;
     public bool IsReady => _session is { IsInvalid: false, IsClosed: false };
@@ -39,6 +44,9 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
         try { Check(Native.Open(encodedPath, ref load, ref session, out pointer)); }
         finally { Marshal.FreeCoTaskMem(encodedPath); }
         _session = new SessionHandle(pointer);
+        _self = GCHandle.Alloc(this);
+        // A static UnmanagedCallersOnly function and a GCHandle that lives as long as the session.
+        unsafe { Native.SetAbortCallback(_session, &ShouldAbort, GCHandle.ToIntPtr(_self)); } // NOSONAR
         Native.DeviceInfoInit(out var info);
         Check(Native.DeviceGetInfo(Native.ModelDevice(Native.GetModel(_session)), ref info));
         if (info.DeviceType != 1 || Marshal.PtrToStringUTF8(info.Kind) != "vulkan")
@@ -56,14 +64,14 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
         // native graphs rebuild for the actual request size.
         // Run directly: the speech-presence guard correctly rejects this input.
         // The result stays inside initialization; every user request resets state.
-        _ = RunNative(_session, new float[AudioChunk.SampleRate], [], cancellationToken);
+        _ = RunNative(_session, new float[AudioChunk.SampleRate], [], null, null, model.BreakPenalty, cancellationToken);
         return ValueTask.FromResult(true);
     }
 
     internal ValueTask PrepareAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _ = RunNative(_session ?? throw new InvalidOperationException("GPU model not ready"), PreparationSamples, [], cancellationToken);
+        _ = RunNative(_session ?? throw new InvalidOperationException("GPU model not ready"), PreparationSamples, [], null, null, model.BreakPenalty, cancellationToken);
         return ValueTask.CompletedTask;
     }
 
@@ -71,15 +79,52 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
 
     public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples,
         IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
+        => Transcribe(samples, biasPhrases, null, cancellationToken);
+
+    public bool SupportsPrefix => true;
+
+    public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples,
+        IReadOnlyList<string> biasPhrases, string prefix, CancellationToken cancellationToken)
+        => Transcribe(samples, biasPhrases, prefix, cancellationToken);
+
+    private ValueTask<string> Transcribe(ReadOnlyMemory<float> samples,
+        IReadOnlyList<string> biasPhrases, string? prefix, CancellationToken cancellationToken)
     {
         if (_session is null || samples.IsEmpty) return ValueTask.FromResult(string.Empty);
         cancellationToken.ThrowIfCancellationRequested();
-        if (_speechPresence?.ContainsSpeech(samples) == false) return ValueTask.FromResult(string.Empty);
-        var text = RunNative(_session, samples, biasPhrases, cancellationToken);
+        _abort = false;
+        // A prefix means earlier audio of this recording held speech.
+        if (string.IsNullOrEmpty(prefix) && _speechPresence?.ContainsSpeech(samples) == false) return ValueTask.FromResult(string.Empty);
+        // What the last decode heard past this prefix is most likely what the model writes again, so
+        // native checks it in one batch instead of writing it a token at a time.
+        var start = prefix ?? "";
+        var draft = _heard.Length > start.Length && _heard.StartsWith(start, StringComparison.Ordinal) ? _heard[start.Length..] : null;
+        var text = Decode(_session, biasPhrases);
         // Qwen3-ASR reads the dictionary from its system message. On short audio it can
         // return that list instead of the speech, so recognize the segment again without it.
-        if (EchoesVocabulary(text, biasPhrases)) text = RunNative(_session, samples, [], cancellationToken);
+        if (EchoesVocabulary(text, biasPhrases)) text = Decode(_session, []);
+        _heard = Joined(prefix, text);
         return ValueTask.FromResult(text);
+
+        // The model can loop on repeated speech ("uh, uh, or, or"), more often when held back from
+        // ending sentences. Native stops the loop and keeps one copy, but the audio after it goes
+        // unheard: decode again without the penalty, then continue from what was heard so the model
+        // picks up after the loop.
+        string Decode(SessionHandle session, IReadOnlyList<string> bias)
+        {
+            var (heard, complete) = RunNative(session, samples, bias, prefix, draft, model.BreakPenalty, cancellationToken);
+            if (!complete && model.BreakPenalty > 0) (heard, complete) = RunNative(session, samples, bias, prefix, draft, 0, cancellationToken);
+            for (var tries = 0; !complete && tries < 3; tries++)
+            {
+                (var more, complete) = RunNative(session, samples, bias, Joined(prefix, heard), null, 0, cancellationToken);
+                if (more.Length == 0) break;
+                heard = Joined(heard, more);
+            }
+            return heard;
+        }
+
+        static string Joined(string? start, string next) => string.IsNullOrEmpty(start) ? next
+            : next.Length == 0 || ".,?!;:".Contains(next[0]) ? start + next : start + " " + next;
     }
 
     /// <summary>True when two or more dictionary phrases appear back to back in the order they were sent.</summary>
@@ -99,21 +144,25 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
             if (run >= 2) return true;
         }
         return false;
-
-        static string[] Words(string value) => WordPattern().Matches(value.Normalize(NormalizationForm.FormC))
-            .Select(m => m.Value.ToLowerInvariant()).ToArray();
     }
+
+    private static string[] Words(string value) => WordPattern().Matches(value.Normalize(NormalizationForm.FormC))
+        .Select(m => m.Value.ToLowerInvariant()).ToArray();
 
     [GeneratedRegex(@"[\p{L}\p{N}]+")]
     private static partial Regex WordPattern();
 
+    /// <summary>The transcript, and whether the decode reached the end of the audio rather than stopping on a loop or its budget.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Pinned owned PCM and fixed vocabulary buffers remain alive for the synchronous native ABI call; lengths are bounded by WorkerProtocol.")]
-    private static unsafe string RunNative(SessionHandle session, ReadOnlyMemory<float> samples,
-        IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
+    private static unsafe (string Text, bool Complete) RunNative(SessionHandle session, ReadOnlyMemory<float> samples,
+        IReadOnlyList<string> biasPhrases, string? prefix, string? draft, float breakPenalty, CancellationToken cancellationToken)
     {
         Native.RunParamsInit(out var run);
         run.Timestamps = 0;
         var phrases = new IntPtr[biasPhrases.Count];
+        var forced = string.IsNullOrWhiteSpace(prefix) ? IntPtr.Zero : Marshal.StringToCoTaskMemUTF8(prefix.Normalize(NormalizationForm.FormC));
+        var drafted = string.IsNullOrWhiteSpace(draft) ? IntPtr.Zero : Marshal.StringToCoTaskMemUTF8(draft.Normalize(NormalizationForm.FormC));
+        bool complete;
         try
         {
             for (var i = 0; i < phrases.Length; i++)
@@ -129,12 +178,22 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
                 run.Vocabulary = (IntPtr)vocabulary;
                 run.VocabularyCount = phrases.Length;
                 run.Language = (IntPtr)language;
-                Check(Native.Run(session, pcm.Pointer, samples.Length, ref run));
+                run.Prefix = forced;
+                run.BreakPenalty = breakPenalty;
+                run.Draft = drafted;
+                var status = Native.Run(session, pcm.Pointer, samples.Length, ref run);
+                complete = status is not (OutputTruncated or OutputRepetition);
+                if (complete && status != Aborted) Check(status);
             }
             cancellationToken.ThrowIfCancellationRequested();
-            return Marshal.PtrToStringUTF8(Native.FullText(session))?.Trim() ?? string.Empty;
+            return (Marshal.PtrToStringUTF8(Native.FullText(session))?.Trim() ?? string.Empty, complete);
         }
-        finally { foreach (var phrase in phrases) Marshal.FreeCoTaskMem(phrase); }
+        finally
+        {
+            foreach (var phrase in phrases) Marshal.FreeCoTaskMem(phrase);
+            Marshal.FreeCoTaskMem(forced);
+            Marshal.FreeCoTaskMem(drafted);
+        }
     }
 
     public ValueTask DisposeAsync()
@@ -143,9 +202,23 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
         _speechPresence = null;
         _session?.Dispose();
         _session = null;
+        if (_self.IsAllocated) _self.Free();
         _hotwords = null;
         return ValueTask.CompletedTask;
     }
+
+    private const int Aborted = 13, OutputTruncated = 18, OutputRepetition = 19;
+
+    /// <inheritdoc />
+    /// <remarks>An aborted run keeps the text it wrote, which still serves as the next draft.</remarks>
+    public ValueTask AbortPassAsync()
+    {
+        _abort = true;
+        return ValueTask.CompletedTask;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static byte ShouldAbort(IntPtr self) => ((GgmlTranscriber)GCHandle.FromIntPtr(self).Target!)._abort ? (byte)1 : (byte)0;
 
     private static void Check(int status)
     {
@@ -176,6 +249,8 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
             internal IntPtr Vocabulary;
             internal int VocabularyCount;
             internal IntPtr Prompt, Prefix;
+            internal float BreakPenalty;
+            internal IntPtr Draft;
         }
         [DllImport(Library, EntryPoint = "transcribe_backend_init_params_init", CallingConvention = CallingConvention.Cdecl)] internal static extern void BackendParamsInit(out BackendParams p);
         [DllImport(Library, EntryPoint = "transcribe_init_backends_ex", CallingConvention = CallingConvention.Cdecl)] internal static extern int InitBackends(ref BackendParams p);
@@ -189,6 +264,7 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
         [DllImport(Library, EntryPoint = "transcribe_open", CallingConvention = CallingConvention.Cdecl)] internal static extern int Open(IntPtr path, ref LoadParams load, ref SessionParams session, out IntPtr result);
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Pinned owned PCM and fixed vocabulary buffers remain alive for the synchronous native ABI call; lengths are bounded by WorkerProtocol.")]
         [DllImport(Library, EntryPoint = "transcribe_run", CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int Run(SessionHandle session, void* samples, int count, ref RunParams p);
+        [DllImport(Library, EntryPoint = "transcribe_set_abort_callback", CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe void SetAbortCallback(SessionHandle session, delegate* unmanaged[Cdecl]<IntPtr, byte> callback, IntPtr userData); // NOSONAR: a function pointer is the native ABI's callback type
         [DllImport(Library, EntryPoint = "transcribe_full_text", CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr FullText(SessionHandle session);
         [DllImport(Library, EntryPoint = "transcribe_session_free", CallingConvention = CallingConvention.Cdecl)] internal static extern void SessionFree(IntPtr session);
         [DllImport(Library, EntryPoint = "transcribe_status_string", CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr StatusString(int status);

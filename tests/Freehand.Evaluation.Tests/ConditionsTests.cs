@@ -13,7 +13,7 @@ public sealed class ConditionsTests : IDisposable
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
-    private static RunConditions OnPower(string power) => new("1.0.0+abc123", new SpeechModel("Parakeet TDT 110M", "parakeet/v1", "cpu", 15, 0),
+    private static RunConditions OnPower(string power) => new("1.0.0+abc123", new SpeechModel("Parakeet TDT 110M", "parakeet/v1", "cpu", 15, 0, 0),
         "NVIDIA GeForce RTX 4060 Laptop GPU", power, OtherFreehandRunning: true);
 
     [Fact]

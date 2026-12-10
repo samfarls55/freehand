@@ -9,6 +9,13 @@ before the single text insertion. Cleanup tidies the transcript in two passes:
    deletion is kept only when the words around it show it is safe: a filler, a stutter
    that repeats the next words, a restart, or a correction whose repair replaces every
    content word it removes. Anything else stays.
+
+   The same pass also predicts the mark that should follow each word: none, a comma, a
+   sentence break or a question mark. Where that differs from the transcript's mark with a
+   probability of at least 0.9, the punctuation repair changes the mark before any word is
+   deleted. Removing a break lowercases the next word unless it is "I", a contraction of
+   "I", a name with an inner capital or a placeholder; adding one capitalizes it. The last
+   word's mark is left alone, and a `!` stays a `!` where a break is predicted.
 2. The fixed rules in `src/Freehand.Core/DictationCleanup.cs` catch what the model missed
    and tidy punctuation.
 
@@ -52,8 +59,11 @@ the transcript from before cleanup. History saves both versions only when histor
 `tests/Freehand.Core.Tests/dictation-cleanup-vectors.json` specifies the rules' expected
 output for each input. Change the vectors first, then the rules, and run the Core tests.
 
-The model is trained and exported by the scripts in `work/lean/tagger` (git-ignored).
-`export_weights.py` writes `src/Freehand.Core/Resources/cleanup-tagger.bin` and
+The model is trained and exported by the scripts in
+[`tools/Freehand.CleanupTagger`](../tools/Freehand.CleanupTagger/README.md).
+`train_punct_head.py` trains the punctuation output on the deletion model's frozen encoder,
+and `export_weights.py --punctuation` adds it to the file. `export_weights.py` writes
+`src/Freehand.Core/Resources/cleanup-tagger.bin` and
 `tests/Freehand.Core.Tests/cleanup-tagger-vectors.json`, which checks the C# tokenizer and
 forward pass against PyTorch. `cleanup-pipeline-vectors.json` holds the reference output of
 model plus rules on the synthetic cleanup sets; regenerate it with `tag_eval.py` after

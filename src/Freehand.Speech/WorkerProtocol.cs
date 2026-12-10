@@ -22,13 +22,15 @@ public sealed record WorkerOptions
     public bool PrepareWhileActive { get; init; }
 }
 internal sealed record WorkerMessage(int Version, Guid RequestId, string Kind, string? Value = null, int SampleCount = 0, int ProcessId = 0,
-    string[]? BiasPhrases = null, ModelManifest? Model = null);
+    string[]? BiasPhrases = null, ModelManifest? Model = null, string? Prefix = null);
 internal enum WorkerFailure { InvalidAudio, ModelLoad, Inference, Preparation, Shutdown, Protocol, NoDiscreteGpu }
 internal static class WorkerProtocol
 {
-    internal const int Version = 3;
+    internal const int Version = 4;
     internal const int MaxBiasPhrases = 40;
     internal const int MaxBiasPhraseLength = 256;
+    // About ten minutes of speech; the decoder context runs out long before.
+    internal const int MaxPrefixLength = 16384;
     internal const int MaxSamples = 60 * AudioChunk.SampleRate;
     internal static async Task WriteAsync(Stream stream, WorkerMessage message, CancellationToken token)
     {
@@ -46,9 +48,12 @@ internal static class WorkerProtocol
         var body = new byte[size]; await stream.ReadExactlyAsync(body, token).ConfigureAwait(false);
         var message = JsonSerializer.Deserialize(body, WorkerJsonContext.Default.WorkerMessage) ?? throw new InvalidDataException("Empty message");
         if (message.Version != Version) throw new InvalidDataException("Unsupported protocol version");
-        if ((message.Kind is "prepare" or "prepared") && (message.RequestId == Guid.Empty || message.Value is not null ||
-            message.SampleCount != 0 || message.ProcessId != 0 || message.BiasPhrases is not null || message.Model is not null))
-            throw new InvalidDataException("Invalid preparation message");
+        if ((message.Kind is "prepare" or "prepared" or "abort") && (message.RequestId == Guid.Empty || message.Value is not null ||
+            message.SampleCount != 0 || message.ProcessId != 0 || message.BiasPhrases is not null || message.Model is not null
+            || message.Prefix is not null))
+            throw new InvalidDataException("Invalid " + message.Kind + " message");
+        if (message.Prefix?.Length > MaxPrefixLength)
+            throw new InvalidDataException("Prefix too long");
         return message;
     }
     internal static async Task WriteAudioAsync(Stream stream, ReadOnlyMemory<float> samples, CancellationToken token)

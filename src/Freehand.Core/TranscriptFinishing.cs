@@ -45,7 +45,7 @@ internal static class TranscriptFinishing
             masked.Append(original, at, protectedRanges[i].Start - at).Append(Placeholder(i));
             at = protectedRanges[i].Start + protectedRanges[i].Length;
         }
-        var cleaned = DictationCleanup.Clean(CleanupTagger.Bundled.Apply(masked.Append(original, at, original.Length - at).ToString()));
+        var cleaned = DictationCleanup.Clean(CleanupTagger.Bundled.RepairAndApply(masked.Append(original, at, original.Length - at).ToString()));
         var restored = new StringBuilder(cleaned.Length);
         at = 0;
         for (var i = 0; i < protectedRanges.Count; i++)

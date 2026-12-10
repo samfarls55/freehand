@@ -106,6 +106,12 @@ internal sealed class ServedSpeech : ISpeechSession
     public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken) =>
         Active.TranscribeAsync(samples, biasPhrases, cancellationToken);
     /// <inheritdoc />
+    public bool SupportsPrefix => Active.SupportsPrefix;
+    public ValueTask AbortPassAsync() => Active.AbortPassAsync();
+    /// <inheritdoc />
+    public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, string prefix,
+        CancellationToken cancellationToken) => Active.TranscribeAsync(samples, biasPhrases, prefix, cancellationToken);
+    /// <inheritdoc />
     public ValueTask ResetAsync(CancellationToken cancellationToken) => Active.ResetAsync(cancellationToken);
     /// <summary>The idle timeout applies to the CPU model only. The GPU model stays loaded.</summary>
     public void SetIdleTimeout(TimeSpan timeout) => _cpu.SetIdleTimeout(timeout);

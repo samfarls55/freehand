@@ -42,6 +42,8 @@ internal static partial class Program
         }
         if (args is ["benchmark", ..]) return await Benchmark.MainAsync(args[1..]).ConfigureAwait(false);
         if (args is ["bootstrap", ..]) return PairedBootstrap.Run(args[1..]);
+
+        if (args is ["replay-text", ..]) return await ReplayText.RunAsync(args[1..]).ConfigureAwait(false);
         if (args is ["--selftest"])
         {
             var peak = new MemoryPeak();
@@ -422,6 +424,10 @@ internal sealed record Report(DateTimeOffset At, string Executable, string Execu
 [JsonSerializable(typeof(Report))]
 [JsonSerializable(typeof(BenchmarkReport))]
 [JsonSerializable(typeof(BootstrapResult))]
+
+[JsonSerializable(typeof(PieceCacheLine))]
+
+[JsonSerializable(typeof(ReplayTextReport))]
 [JsonSourceGenerationOptions(WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 internal sealed partial class EvaluationJsonContext : JsonSerializerContext;
 
@@ -518,6 +524,10 @@ internal sealed class ObservedTranscriber(ISpeechSession speech) : ISpeechSessio
     public ValueTask<bool> LoadAsync(CancellationToken cancellationToken) => speech.LoadAsync(cancellationToken);
     public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, CancellationToken cancellationToken)
         => speech.TranscribeAsync(samples, biasPhrases, cancellationToken);
+    public bool SupportsPrefix => speech.SupportsPrefix;
+    public ValueTask AbortPassAsync() => speech.AbortPassAsync();
+    public ValueTask<string> TranscribeAsync(ReadOnlyMemory<float> samples, IReadOnlyList<string> biasPhrases, string prefix,
+        CancellationToken cancellationToken) => speech.TranscribeAsync(samples, biasPhrases, prefix, cancellationToken);
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
@@ -613,4 +623,9 @@ internal sealed class ExecutableLauncher(string executable, string dataDirectory
             process.Dispose();
         }
     }
-}
+}
+
+/// <summary>One compact JSON object per line, for the piece cache.</summary>
+[JsonSerializable(typeof(PieceCacheLine))]
+[JsonSourceGenerationOptions(WriteIndented = false)]
+internal sealed partial class PieceCacheJsonContext : JsonSerializerContext;
