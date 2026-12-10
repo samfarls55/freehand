@@ -30,7 +30,7 @@ ap.add_argument("--batch", type=int, default=64)
 ap.add_argument("--seed", type=int, default=7)
 ARGS = ap.parse_args()
 torch.manual_seed(ARGS.seed)
-rng = random.Random(ARGS.seed)  # NOSONAR: a seeded shuffle for training, not security
+rng = random.Random(ARGS.seed)
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 tok = AutoTokenizer.from_pretrained(ARGS.model_dir)
@@ -58,7 +58,7 @@ def load(paths):
 
 punct = load(ARGS.train)
 deletion = load([ARGS.deletion])
-rng.shuffle(deletion)
+rng.shuffle(deletion)  # NOSONAR: a seeded shuffle for training, not security
 deletion = [{"tokens": r["tokens"], "punct": [-100] * len(r["tokens"])} for r in deletion[:ARGS.deletion_rows]]
 train = punct + deletion
 print("rows", len(punct), "punctuation +", len(deletion), "deletion", flush=True)
