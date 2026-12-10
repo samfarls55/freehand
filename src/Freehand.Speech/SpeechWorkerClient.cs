@@ -216,7 +216,7 @@ public sealed class SpeechWorkerClient : ISpeechSession
     /// <inheritdoc />
     public async ValueTask AbortPassAsync()
     {
-        await _writing.WaitAsync().ConfigureAwait(false);
+        await _writing.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
             // The worker ignores an abort that arrives after its transcription replied.

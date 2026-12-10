@@ -30,7 +30,7 @@ ap.add_argument("--batch", type=int, default=64)
 ap.add_argument("--seed", type=int, default=7)
 ARGS = ap.parse_args()
 torch.manual_seed(ARGS.seed)
-rng = random.Random(ARGS.seed)
+rng = random.Random(ARGS.seed)  # NOSONAR: a seeded shuffle for training, not security
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 tok = AutoTokenizer.from_pretrained(ARGS.model_dir)

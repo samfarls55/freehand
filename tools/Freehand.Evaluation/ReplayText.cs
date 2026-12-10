@@ -33,7 +33,7 @@ internal static class ReplayText
                 default: pieces = Path.GetFullPath(args[index]); break;
             }
         }
-        if (pieces is null || testSet is null || output is null || python is null || split is not ("tuning" or "held-out"))
+        if (pieces is null || testSet is null || output is null || python is null || split is not ("tuning" or "held-out")) // NOSONAR: each is set by its own argument
         {
             await Console.Error.WriteLineAsync("Usage: Freehand.Evaluation replay-text PIECES.jsonl --test-set DIR --split tuning|held-out --output DIR --python PYTHON [--punctuation-threshold T]").ConfigureAwait(false);
             return 2;

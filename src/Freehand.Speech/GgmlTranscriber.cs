@@ -45,7 +45,8 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
         finally { Marshal.FreeCoTaskMem(encodedPath); }
         _session = new SessionHandle(pointer);
         _self = GCHandle.Alloc(this);
-        unsafe { Native.SetAbortCallback(_session, &ShouldAbort, GCHandle.ToIntPtr(_self)); }
+        // A static UnmanagedCallersOnly function and a GCHandle that lives as long as the session.
+        unsafe { Native.SetAbortCallback(_session, &ShouldAbort, GCHandle.ToIntPtr(_self)); } // NOSONAR
         Native.DeviceInfoInit(out var info);
         Check(Native.DeviceGetInfo(Native.ModelDevice(Native.GetModel(_session)), ref info));
         if (info.DeviceType != 1 || Marshal.PtrToStringUTF8(info.Kind) != "vulkan")
@@ -263,7 +264,7 @@ internal sealed partial class GgmlTranscriber(string modelDirectory, ModelManife
         [DllImport(Library, EntryPoint = "transcribe_open", CallingConvention = CallingConvention.Cdecl)] internal static extern int Open(IntPtr path, ref LoadParams load, ref SessionParams session, out IntPtr result);
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Pinned owned PCM and fixed vocabulary buffers remain alive for the synchronous native ABI call; lengths are bounded by WorkerProtocol.")]
         [DllImport(Library, EntryPoint = "transcribe_run", CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int Run(SessionHandle session, void* samples, int count, ref RunParams p);
-        [DllImport(Library, EntryPoint = "transcribe_set_abort_callback", CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe void SetAbortCallback(SessionHandle session, delegate* unmanaged[Cdecl]<IntPtr, byte> callback, IntPtr userData);
+        [DllImport(Library, EntryPoint = "transcribe_set_abort_callback", CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe void SetAbortCallback(SessionHandle session, delegate* unmanaged[Cdecl]<IntPtr, byte> callback, IntPtr userData); // NOSONAR: a function pointer is the native ABI's callback type
         [DllImport(Library, EntryPoint = "transcribe_full_text", CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr FullText(SessionHandle session);
         [DllImport(Library, EntryPoint = "transcribe_session_free", CallingConvention = CallingConvention.Cdecl)] internal static extern void SessionFree(IntPtr session);
         [DllImport(Library, EntryPoint = "transcribe_status_string", CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr StatusString(int status);
