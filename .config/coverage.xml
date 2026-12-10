@@ -6,6 +6,9 @@
         <!-- Instrument application callers, not generated regex state machines.
              Profiler overhead can consume their production 100 ms timeout. -->
         <Function>^System\.Text\.RegularExpressions\.Generated\..*</Function>
+        <!-- The cleanup tagger's numeric kernels run millions of times per test; instrumenting
+             them pushes the Core tests past the analysis job's limit. -->
+        <Function>^Freehand\.Core\.CleanupTagger\.(Forward|Linear|Dot|LayerNorm|Gelu|Erf)\(.*</Function>
       </Exclude>
     </Functions>
   </CodeCoverage>
