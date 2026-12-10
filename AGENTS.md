@@ -42,8 +42,10 @@ app. A startup self-test must exercise the published executable after packaging 
   `nemo_transducer` and 15-second segments. `packaging/model-manifest.json` pins it. It ships
   in the installer and is served on every PC without the GPU model.
 - The GPU model, Qwen3-ASR 1.7B Q4_K_M, uses the pinned transcribe.cpp Vulkan runtime on a
-  discrete GPU, four threads, decoder context 1024, 8-second segments and the Silero speech
-  detector. `packaging/accuracy-model-manifest.json` pins it. It is served when it is installed
+  discrete GPU, four threads, decoder context 2048, 2-second pieces, break penalty 2.25 and the
+  Silero speech detector. It decodes by continuation: each pass hears up to 60 seconds of audio
+  and continues the transcript so far, settling text every 6 seconds and at release.
+  `packaging/accuracy-model-manifest.json` pins it. It is served when it is installed
   in the data profile's `models/qwen3-asr-1.7b` and loads; it loads before the key is armed and
   stays loaded. A failed load falls back to the CPU model for that session. No setting chooses.
 - Preserve the versions in `Directory.Packages.props` unless updating dependencies is
