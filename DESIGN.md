@@ -203,9 +203,20 @@ This file describes the implemented native system. Apply these values through
 [DesignTokens.cs](src/Freehand.App/Design/DesignTokens.cs) and
 [CompactTheme.cs](src/Freehand.App/Design/CompactTheme.cs). Code owns rendering;
 keep this specification and [.impeccable/design.json](.impeccable/design.json) in
-sync with it. Earlier native evidence and adaptations are recorded in
-[compact-native.md](docs/design/compact-native.md); retheme captures are in
-`.impeccable/review/logo/`, and the December 5 captures are in `.impeccable/review/reading/`.
+sync with it.
+
+| Area | Source under `src/Freehand.App` |
+| --- | --- |
+| Tokens and controls | `Design/DesignTokens.cs`, `Design/CompactTheme.cs`, `Views/Panels.cs` |
+| Main window | `Views/MainWindow.cs` owns navigation, recording controls, and engine feedback |
+| History | `Views/TranscriptionsView.cs` uses the persistent store, search, Copy, deletion, and bounded pages |
+| Dictionary | `Views/DictionaryView.cs` uses the dictionary file and an owner-modal editor |
+| Settings | `Views/SettingsView.cs` shares persisted controls between the main tab and `Views/SettingsWindow.cs` |
+| Tray dictation | `Views/StatusIndicator.cs`, `Controls/Lamp.cs`, and `Controls/DictationActivity.cs` show nonactivating activity and attention |
+
+The native app adapts the prototype: its inline editor is an owner-modal window,
+and its sample history loader is Older and Newer over real store pages. It does
+not add the prototype's simulated Undo, receiving field, or demo outcome controls.
 
 **Key Characteristics:**
 - Warm black ground with warm cream ink; no cool grays.

@@ -55,6 +55,5 @@ Prototype approval does not constitute native implementation or hardware validat
 
 The clickable prototype was completed and reviewed on October 22, 2026. The final
 reviewer disposition is ship at prototype scope after resolving keyboard focus
-restoration. See `.impeccable/review/compact-verdict.md` and
-`docs/design/compact-prototype.md` for verification and limits. The design system
+restoration. The design system
 record describes the prototype and does not migrate the native application.

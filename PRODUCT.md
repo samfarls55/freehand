@@ -76,9 +76,9 @@ black and cream. DESIGN.md records the implemented visual system.
 ## Evidence on hand
 
 - README.md describes the shipped workflow and current capabilities.
-- docs/PRD-WINDOWS-APP.md records the dictation and recovery requirements. Its
-  instructions to retain the recorder appearance predate this redesign request.
-- docs/DEVELOPMENT.md describes development, verification, local installation,
+- docs/windows-implementation.md describes dictation, recovery, delivery, and
+  installation as built.
+- docs/development.md describes development, verification, local installation,
   and publication as separate operations.
 - src/Freehand.App/Views contains the main window, history, dictionary, settings,
   dictionary editor, and recording indicator.
@@ -86,11 +86,7 @@ black and cream. DESIGN.md records the implemented visual system.
   Compact palette, typography, geometry, and Fluent control styling. SettingsView
   is shared by the main Settings tab and tray settings window.
 - .impeccable/mocks/decision/compact.png and the browser prototype record Sam's
-  approved direction. docs/design/compact-native.md explains the native adaptations.
-- .impeccable/review/native contains Avalonia headless Skia captures with synthetic
-  records. They establish native presentation, without OS chrome or hardware proof.
-- .impeccable/review/native-verdict.md records the independent finish review and
-  the resolved waveform, amber feedback, and disabled-action fixes.
+  approved direction. DESIGN.md records how the native app adapts the prototype.
 - Sam confirmed the primary audience and tray-first workflow in this conversation.
 
 ## Product principles
@@ -103,12 +99,8 @@ black and cream. DESIGN.md records the implemented visual system.
 
 ## Implementation status
 
-Compact is implemented in the native source and rebased onto main's performance
-updates. The Release build, 122 .NET tests, 27 deployment-script tests, installer
-packaging, and the published executable's self-test passed on October 22, 2026.
-The installed copy has not been updated, and no GitHub publication occurred.
-Physical microphone, hotkey, and delivery checks remain hands-on validation.
-
-The browser prototype remains a historical simulation with sample data. Its Undo
-and simulated receiving field do not define native capabilities. Installation and
-publication follow docs/DEVELOPMENT.md as separate operations.
+The native app implements the Compact structure in the logo-aligned retheme that
+DESIGN.md records. Merging application changes to `main` publishes a release that
+installed copies can discover, as docs/development.md describes. The hands-on
+check with a physical microphone, hotkey, and foreground delivery on the GPU model
+is open in #34.

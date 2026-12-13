@@ -1,15 +1,15 @@
 # Transcript cleanup research
 
-The [October 29 accuracy plan](DICTATION-ACCURACY-PLAN.md) supersedes this
+The [October 29 accuracy plan](2026-10-29-dictation-accuracy-plan.md) supersedes this
 snapshot's candidate priority and performance gates. Sam now requires the entire
 app's RAM and delivery latency to match or beat Wispr Flow. The earlier allowances
 of 750 MiB added memory and one to two seconds added delay must not be used as
 acceptance criteria. Current upstream and model evidence is recorded
-[separately](DICTATION-MODEL-EVIDENCE.md).
+[separately](2026-10-29-dictation-model-evidence.md).
 
 This is the research snapshot before the dictionary and number-formatting work.
 The implementation now connects per-recording hotwords and adds deterministic
-English number/currency formatting. See [the speech configuration](PARAKEET-WINDOWS.md).
+English number/currency formatting. See [the speech configuration](../speech-models.md).
 The optional language-model cleanup below remains a proposal.
 
 Researched October 26, 2026. These are source-backed candidates and an evaluation
@@ -185,8 +185,8 @@ The current engine joins all recognized segments, applies dictionary corrections
 and attempts insertion once in `DictationEngine.ProcessAsync`. Segments may decode
 while recording, but nothing is inserted until the full transcript is ready.
 This is already the right point for a full-dictation cleanup pass.
-[Dictation engine](../src/Freehand.Core/DictationEngine.cs),
-[current speech configuration](PARAKEET-WINDOWS.md).
+[Dictation engine](../../src/Freehand.Core/DictationEngine.cs),
+[current speech configuration](../speech-models.md).
 
 Keep Parakeet TDT 110M and the current recognition configuration. Earlier local
 measurements report about 196 MiB retained private memory for the isolated tuned
@@ -194,7 +194,7 @@ speech process. They exclude the desktop UI and are not a total application RAM
 budget. The existing public-speech evaluation also does not establish performance
 on Sam's conversational dictation. Cleanup cannot reliably recover words that
 recognition omitted or misheard because it has no audio evidence.
-[Existing performance measurements](PERFORMANCE.md).
+[Existing performance measurements](2026-10-22-performance-analysis.md).
 
 Add an `ITranscriptPostProcessor` interface in `Freehand.Abstractions`, with a
 no-op implementation and the selected local provider. Keep sequencing, deadlines
@@ -217,8 +217,8 @@ cleanup if their preservation cannot be verified. Track replacement provenance
 without changing the corrector's transformation semantics. Do not apply the
 dictionary twice, because replacement rules can cascade. Run the shared vectors
 unchanged for this integration; change vectors first if semantics actually change.
-[Dictionary implementation](../src/Freehand.Dictionary/DictionaryCorrector.cs),
-[behavior contract](../shared/dictionary-test-vectors.json).
+[Dictionary implementation](../../src/Freehand.Dictionary/DictionaryCorrector.cs),
+[behavior contract](../../shared/dictionary-test-vectors.json).
 
 The cleanup policy should allow punctuation, capitalization, unambiguous fillers,
 accidental repetition and explicit self-correction. Preserve meaning, tone,

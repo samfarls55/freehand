@@ -145,7 +145,7 @@ Explicit dictionary replacements keep their exact text, including whitespace, an
 
 ### Transcript cleanup
 
-**Settings > Clean up dictated text** removes fillers such as "um" and "you know", stutters, repeated words, false starts and spoken self-corrections. It is on by default. It runs in the app with fixed rules, after dictionary correction and number formatting. It only deletes words, apart from expanding "wanna" and "gonna", and never changes your dictionary replacements. See [transcript cleanup](docs/TRANSCRIPT-CLEANUP.md) for the rules.
+**Settings > Clean up dictated text** removes fillers such as "um" and "you know", stutters, repeated words, false starts and spoken self-corrections. It is on by default. It runs in the app with fixed rules, after dictionary correction and number formatting. It only deletes words, apart from expanding "wanna" and "gonna", and never changes your dictionary replacements. See [transcript cleanup](docs/transcript-cleanup.md) for the rules.
 
 When cleanup changes the text, **Copy original** retrieves the transcript from before cleanup. With history enabled, the original is available beside the saved result. With history disabled, the main window still offers **Copy** and **Copy original** for the latest result held in memory; that result is not saved and lasts until replaced or you quit Freehand.
 
@@ -200,12 +200,12 @@ To uninstall, open **Windows Settings > Apps > Installed apps > Freehand > Unins
 
 Open **Settings > Open diagnostic logs** for more detail. For setup failures, also check `%TEMP%\Freehand-setup-error.log` if it exists. When [reporting an issue](https://github.com/samfarls55/freehand/issues), include the app version, Windows version, microphone type, steps to reproduce, and relevant diagnostic lines. Review logs for personal file paths before sharing them.
 
-This is an early public release. Build, regression, packaging, and native speech checks have passed on the development machine. Physical hotkey and microphone behavior, taskbar pinning, login startup, and sleep/resume still need broader hands-on validation. See the [verification notes](docs/WINDOWS-VERIFICATION.md) for what was tested and the known latency limits.
+This is an early public release. Build, regression, packaging, and native speech checks have passed on the development machine. Physical hotkey and microphone behavior, taskbar pinning, login startup, and sleep/resume still need broader hands-on validation. See the [verification notes](docs/research/2026-10-09-windows-verification.md) for what was tested and the known latency limits.
 
 ## Build from source
 
 For the development, local update, and public release process, read
-[Development and deployments](docs/DEVELOPMENT.md). The scripts there select the SDK,
+[Development and deployments](docs/development.md). The scripts there select the SDK,
 keep development data separate, and provide repeatable verification and installation.
 
 Build the Windows app on Windows x64. Install:
@@ -259,7 +259,7 @@ artifacts/release/Freehand-1.0.0-win-x64-Setup.exe.sha256
 
 Run the generated installer using the installation steps above. You can also launch `artifacts/publish/Freehand.App.exe` to try the unpacked app. Keep the whole publish folder together, including the platform DLL, native libraries, and `models` directory. Copying only the executable will not produce a working installation.
 
-A plain `dotnet run --project src/Freehand.App -c Release` does not download or bundle the model. Package the app first, or place the exact model assets in the build output's `models/parakeet-110m` folder. See [model setup](docs/PARAKEET-WINDOWS.md) for the inference configuration.
+A plain `dotnet run --project src/Freehand.App -c Release` does not download or bundle the model. Package the app first, or place the exact model assets in the build output's `models/parakeet-110m` folder. See [model setup](docs/speech-models.md) for the inference configuration.
 
 ### Verify the package
 
@@ -275,7 +275,7 @@ With the full package present, this checks dictionary and storage behavior, refl
 
 The [Windows workflow](.github/workflows/windows.yml) builds, tests, packages, and runs the published self-test. Its downloadable artifact contains the installer and checksum.
 Merging application changes to `main` publishes a GitHub Release after upgrade and rollback checks also pass. See
-[the release process](docs/DEVELOPMENT.md#publish-a-version) for versioning and release notes.
+[the release process](docs/development.md#publish-a-version) for versioning and release notes.
 
 ## Contributing
 
@@ -296,11 +296,11 @@ Keep Windows APIs in `Freehand.Platform.Windows`. The app loads that assembly by
 
 [shared/dictionary-test-vectors.json](shared/dictionary-test-vectors.json) defines the dictionary behavior contract. Change the vectors first when changing correction semantics, then update the implementation and run the dictionary tests. Build outputs, models, personal recordings, history, secrets, and local work records belong outside Git.
 
-Read [AGENTS.md](AGENTS.md) for project constraints and [the implementation notes](docs/WINDOWS-IMPLEMENTATION.md) for lifecycle and recovery details.
+Read [AGENTS.md](AGENTS.md) for project constraints and [the implementation notes](docs/windows-implementation.md) for lifecycle and recovery details.
 
 ## Attribution and license status
 
-Freehand derives from the Windows implementation in [Pat Simmons's Murmur repository](https://github.com/per-simmons/murmur-youtube). That source was adapted into this standalone Windows application. The [source record](docs/ORIGIN.md) documents its origin, migration, and rename, and the original copyright attribution is retained.
+Freehand derives from the Windows implementation in [Pat Simmons's Murmur repository](https://github.com/per-simmons/murmur-youtube). That source was adapted into this standalone Windows application. The [source record](docs/origin.md) documents its origin, migration, and rename, and the original copyright attribution is retained.
 
 This repository is public, but it does not grant a new software license. The upstream repository had no license file when this release was prepared. Public availability does not establish an open-source license or grant general reuse rights. Resolve the applicable permissions before redistributing or adapting the application code.
 
