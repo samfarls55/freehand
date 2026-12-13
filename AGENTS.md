@@ -4,10 +4,10 @@ This project contains the Windows implementation of Freehand. Speech recognition
 Parakeet through sherpa-onnx on the CPU, or Qwen3-ASR through transcribe.cpp on a discrete
 Vulkan GPU. The solution, source, and tests are at the project root.
 Read [README.md](README.md) for build commands and
-[docs/PARAKEET-WINDOWS.md](docs/PARAKEET-WINDOWS.md) for model setup.
+[docs/speech-models.md](docs/speech-models.md) for model setup.
 
 For development, local installation updates, or public releases, read and follow
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Report source changes, installed updates,
+[docs/development.md](docs/development.md). Report source changes, installed updates,
 and GitHub publication separately.
 
 ## Agent skills
@@ -90,7 +90,7 @@ physical hotkey, and delivery into a foreground text field.
 
 The Windows source was moved into this folder on October 8, 2026. Its existing local
 fixes were retained. The source origin and upstream commit are recorded in
-[docs/ORIGIN.md](docs/ORIGIN.md). Earlier development history is retained locally
+[docs/origin.md](docs/origin.md). Earlier development history is retained locally
 outside the public repository history.
 
 The shared dictionary vectors were copied so the original checkout keeps its contract.

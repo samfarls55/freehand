@@ -1,6 +1,6 @@
 # Punctuation hill climb
 
-Status: planned, December 8, 2026. Nothing below has run yet.
+Planned December 8, 2026, and run December 8 and 9. Results and the log are at the end. Work still open is in #69.
 
 Freehand writes a sentence break where the speaker pauses to think: "inside that top card. Should pull up
 their page", "a look through of? What we could address". This plan builds a punctuation **scorecard**,
@@ -77,14 +77,14 @@ true. Record every result in the [log](#log) at the bottom of this file as you g
 1. Work on a branch from `punctuation-hillclimb-plan`, which holds this plan. If your session didn't start in
    such a worktree, create one:
    `git -C C:/dev/wispr_flow_clone worktree add .worktrees/punctuation-climb -b punctuation-climb punctuation-hillclimb-plan`.
-   Read `AGENTS.md`, `docs/DEVELOPMENT.md` and `docs/TRANSCRIPT-CLEANUP.md` there.
+   Read `AGENTS.md`, `docs/development.md` and `docs/transcript-cleanup.md` there.
 2. File a spec issue on `samfarls55/freehand` that links this file, with one sub-issue per phase (0 to 6). Record
    the parent and child relationships with GitHub's sub-issue feature.
 3. Move the cleanup tagger's training code into the repository. Copy `gen.py`, `train_tagger.py`, `tag_eval.py`
    and `export_weights.py` from `C:/dev/wispr_flow_clone/work/lean/tagger/` to a new tracked folder
    `tools/Freehand.CleanupTagger/`. Replace hard-coded `/mnt/c/...` paths and `sed`-edited constants with
    command-line arguments. Leave training data out; add a `README.md` naming each source, its license and where
-   to download it. Update `docs/TRANSCRIPT-CLEANUP.md` to point at the new folder.
+   to download it. Update `docs/transcript-cleanup.md` to point at the new folder.
 4. Find the checkpoint the app ships: run the moved `export_weights.py` on each folder in
    `work/lean/tagger/models/` and compare the output's SHA-256 with `src/Freehand.Core/Resources/cleanup-tagger.bin`.
 
@@ -285,11 +285,11 @@ latency and memory gates: run `benchmark.ps1 -Candidate qwen3-asr-1.7b-q4` on th
    - It stays inside the [limits](#goal).
 
    Then report it against the goal: met, or how far short.
-7. **Write it up.** Add the results tables to this file. Update `docs/TRANSCRIPT-CLEANUP.md` for the punctuation
+7. **Write it up.** Add the results tables to this file. Update `docs/transcript-cleanup.md` for the punctuation
    repair and `GLOSSARY.md` if a new term appears. Run `verify.ps1`. Report to Sam with before and after numbers
    per set and a few public-set examples.
 8. **E2, Sam's step.** Sam decides whether to open a pull request and ship. Merging to `main` publishes a release
-   (see `docs/DEVELOPMENT.md`).
+   (see `docs/development.md`).
 
 **Done when** the candidate is adopted or rejected by the conditions in step 6, the results are recorded here,
 and Sam has the report.
@@ -330,7 +330,7 @@ includes zero. No own-voice result can change that, and the own-voice held-out s
 - Limits: all held. Missed breaks rise 0.09 per 100 (held-out) and 0.06 (tuning), under 0.25. Word accuracy rises
   on every set. Memory passes (596 MB of 700). The 10-second latency gate fails for both baseline and candidate
   (506 ms against 500, the same in the same session), the run-to-run margin
-  [ACCURACY-HILLCLIMB.md](ACCURACY-HILLCLIMB.md) records.
+  [2026-10-29-accuracy-hillclimb.md](2026-10-29-accuracy-hillclimb.md) records.
 
 **What the climb learned:**
 

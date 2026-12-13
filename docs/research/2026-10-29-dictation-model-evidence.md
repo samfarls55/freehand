@@ -8,7 +8,7 @@ The strongest next accuracy experiment is the upstream NeMo quiet-audio fix, fol
 by replaying actual failed dictations through the current recognizer. A general local
 text model has not demonstrated that it can meet a hard limit of no more RAM or delay
 than Wispr Flow. The previous cleanup note's proposed extra 750 MiB and two-second p95
-allowances do not establish that comparison. [Earlier proposal](TRANSCRIPT-CLEANUP-RESEARCH.md).
+allowances do not establish that comparison. [Earlier proposal](2026-10-26-transcript-cleanup.md).
 
 ## What the Wispr comparison establishes
 
@@ -45,7 +45,7 @@ hotwords, and deterministic number formatting. The existing isolated probe measu
 about 196 MiB retained private memory for that speech process. The previous 0.6B model
 retained about 695 MiB in a different recorded fixture sequence. These are existing
 repository measurements, exclude the desktop UI, and are not whole-app active peaks.
-[Current configuration](PARAKEET-WINDOWS.md), [measurement methods and limits](PERFORMANCE.md).
+[Current configuration](../speech-models.md), [measurement methods and limits](2026-10-22-performance-analysis.md).
 
 NVIDIA's public cards supply the following greedy-decoding word error rates, without
 an external language model. The scores concern the original models and benchmark

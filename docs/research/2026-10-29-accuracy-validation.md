@@ -1,7 +1,7 @@
 # Accuracy development build
 
 Validated October 29, 2026. This records the implementation and local experiments
-from the [accuracy proposal](DICTATION-ACCURACY-PLAN.md).
+from the [accuracy proposal](2026-10-29-dictation-accuracy-plan.md).
 
 ## Changes
 
@@ -132,7 +132,7 @@ provisional comparison gates, not a measured Flow result on this PC.
 ## Reproduce
 
 Prepare the public fixtures and run separate baseline and candidate evaluations
-using [the evaluator instructions](../tools/Freehand.Evaluation/README.md).
+using [the evaluator instructions](../../tools/Freehand.Evaluation/README.md).
 The reports include input hashes, native library hashes, RMS, word errors and
 timing mode. Silence has null dBFS rather than a non-finite JSON value. Realtime
 replay schedules samples against a monotonic clock and reports capture drift.

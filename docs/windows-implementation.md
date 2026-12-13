@@ -1,7 +1,7 @@
 # Packaged Windows implementation
 
-Version 1.0.0 implements the [Windows app PRD](PRD-WINDOWS-APP.md). One desktop app owns
-capture, the key, dictation work, delivery, and a hidden speech worker.
+One desktop app owns capture, the key, dictation work, delivery, and a
+[hidden speech worker](adr/0001-speech-runs-in-an-app-owned-worker-process.md).
 
 ## Lifecycle and recovery
 
@@ -10,20 +10,24 @@ and cancels idle shutdown when work starts. A new recording during shutdown keep
 running and waits for the old worker to exit before loading a replacement. A Windows Job
 Object kills the child when the owning desktop process exits. The worker also watches its
 parent's process handle. Named-pipe traffic uses current-user access, a random handshake
-secret, protocol version, stable job IDs, request IDs, and bounded frames.
+secret, protocol version, request IDs, and bounded frames.
 
 Startup/load, inference, shutdown, recording, and idle durations are named policies.
 Defaults are 30 seconds for worker startup/load, 60 seconds per inference request,
 five seconds for graceful shutdown, ten minutes for recording, and five minutes idle.
+Only the CPU model idles out. The GPU model loads before the key is armed and stays loaded.
 A deadline stops an unresponsive child. Each accepted dictation gets one automatic
 transcription retry. A second failure retains one recording as owned audio segments for Retry or Discard.
 Delivery and history are never replayed by transcription retry.
 
-Capture, loading, and decoding overlap. Completed segments of at most 15 seconds decode
-sequentially while capture continues. Release waits for capture to drain and for the
-remaining segments; correction and delivery still happen once for the entire recording.
-Failure discards partial text and retries all retained segments once. Cancelling inference
-stops the worker so an obsolete pipe reply cannot affect the next recording.
+Capture, loading, and decoding overlap. The CPU model decodes completed segments of at
+most 15 seconds in order while capture continues. The GPU model takes 2-second pieces and
+decodes by continuation. Each pass hears up to 60 seconds of audio and continues the
+transcript so far, settling text every 6 seconds and at release. Release waits for
+capture to drain and for the remaining segments; correction and delivery still happen
+once for the entire recording. Failure discards partial text and retries all retained
+segments once. Cancelling inference stops the worker so an obsolete pipe reply cannot
+affect the next recording.
 WASAPI is reopened for each recording. Device and Windows resume events
 refresh the hook and capture readiness through platform interfaces. They preserve a
 healthy worker and reset failed or unloaded connections. Keyboard callbacks only queue ordered
@@ -36,15 +40,19 @@ Capture bounds owned samples to `[-1, 1]` and replaces nonfinite device values w
 zero before publishing them. Device gain and resampling can overshoot full scale,
 so otherwise valid microphone input can fail the worker's audio validation.
 Worker failures report fixed reason codes for audio validation, model loading,
-inference, preparation, shutdown, and protocol errors. Diagnostic logs include
-the request ID and reason, without exception messages, audio, or transcript text.
+inference, preparation, shutdown, protocol errors, and a missing discrete GPU.
+Diagnostic logs include the request ID and reason, without exception messages, audio,
+or transcript text.
 
 ## Delivery, preferences, and data
 
 The platform captures the foreground HWND and process identity before recording.
-`SendInput` checks that identity before every paced Unicode block. Focus changes and
-partial delivery preserve text for Copy. Dictionary correction semantics and shared
-vectors are unchanged. Bare dictionary terms carry no recognition-bias promise.
+Delivery checks that identity, then inserts the text with one clipboard paste. The paste
+shortcut goes through `SendInput`, and the previous clipboard is restored afterward. When
+the clipboard can't be preserved, delivery falls back to paced `SendInput` typing, which
+checks the identity throughout. Focus changes and partial delivery preserve text for Copy.
+Dictionary correction semantics and shared vectors are unchanged. Enabled dictionary terms
+and the replacement side of corrections bias recognition.
 
 Automatic insertion adds one trailing space to a nonempty corrected transcript unless
 it already ends in whitespace. This separates consecutive dictations. The saved transcript
@@ -97,16 +105,5 @@ while preserving user settings, dictionary, and transcript history.
 The installer builds with the same pinned .NET SDK as the application. The release
 includes its runtime and does not require that SDK on the user's machine.
 
-## Review
-
-Two independent code-review passes covered documented standards and PRD behavior against
-the migration baseline `99d3356`. The implementation fixed the upgrade cleanup rollback,
-startup activation race, cached installer uninstall omission, synchronous hook notification
-and log I/O, inline view geometry, unused clipboard delivery code, and duplicate foreground
-identity logic. A follow-up pass confirmed those fixes. The additional wrong-type login
-preference handling and Quit dialog token were corrected after that pass.
-The final review at `6de3c6b` confirmed migrated preference defaults, worker preservation
-during device notifications, and retained-audio model repair, with no further material findings.
-
-Verification commands, measured targets, packaging smoke checks, and the remaining physical
-hardware session are recorded in [WINDOWS-VERIFICATION.md](WINDOWS-VERIFICATION.md).
+The October 9, 2026 verification commands, measured targets, and packaging smoke checks
+are recorded in [the October 9 verification record](research/2026-10-09-windows-verification.md).

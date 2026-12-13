@@ -1,21 +1,24 @@
-# The bundled Windows speech model
+# The Windows speech models
 
 The Windows installer includes NVIDIA Parakeet TDT 110M, exported to ONNX and
-quantized to int8. English dictation runs locally through sherpa-onnx on the CPU.
-The packaged app needs no model download or model service.
+quantized to int8. This CPU model runs English dictation locally through sherpa-onnx.
+The packaged app needs no model download or model service. On a PC with a discrete GPU,
+Settings can download the GPU model, Qwen3-ASR 1.7B Q4_K_M, which runs through
+transcribe.cpp on Vulkan and replaces the CPU model when it loads.
 
-The speech runtime is pinned to sherpa-onnx 2.0.0. Its NeMo feature extractor
+The CPU model's runtime is pinned to sherpa-onnx 2.0.0. Its NeMo feature extractor
 matches the model's additive log-zero guard, improving recognition of quiet
 speech without changing model weights. The packaged self-test covers quiet
-speech and silence. See [the accuracy validation](ACCURACY-VALIDATION.md) for
+speech and silence. See [the accuracy validation](research/2026-10-29-accuracy-validation.md) for
 paired results and their limits.
 
 ## Installed files
 
 The model lives beside the installed executable in `models/parakeet-110m`.
-Settings shows the resolved path and distinguishes **installed** from **loaded**.
-An unloaded model is normal: Freehand starts without a speech worker and unloads after
-five idle minutes by default.
+**Open speech folder** in Settings opens the resolved path, and the model status
+distinguishes **installed** from **loaded**. An unloaded CPU model is normal. It loads
+when you dictate and unloads after five idle minutes by default. The GPU model loads
+before the dictation key is armed and stays loaded.
 
 | Asset | Exact bytes |
 |---|---:|
@@ -31,21 +34,21 @@ The installer validates its payload and
 the model. The app rechecks assets when file metadata changes; routine dictation does
 not rehash the model. Repair always verifies the full model.
 
-If Settings has a custom model path, that path is used explicitly. **Use bundled model**
-returns to the installed assets. A missing or damaged bundled model has a **Repair** action;
-re-running the saved installer also restores the files. Settings, dictionary, and history
+If Settings has a custom model path, that path is used explicitly. **Use bundled speech model**
+returns to the installed assets. **Repair speech model** runs the saved installer again,
+which restores missing or damaged files. Settings, dictionary, and history
 are preserved.
 
 ## Developer configuration
 
-Preserve these settings when changing speech code:
+Preserve these CPU model settings when changing speech code:
 
 ```text
 Sample rate:     16000 Hz
 Audio:           owned mono float32 samples
 Features:        80
 Model type:      nemo_transducer
-Provider:        cpu
+Provider:        cpu, with speech-cpu.config
 Threads:         4
 Decoding:        modified_beam_search
 Active paths:    2
@@ -57,7 +60,8 @@ Hotword score:  1.5
 Native loading and inference run only in the app-owned worker. The desktop app never
 loads the recognizer. Two decoding paths gave a modest word-error reduction in the public
 speech comparison, with little additional memory. Wider searches and a positive blank
-penalty did not improve the selected configuration. See [PERFORMANCE.md](PERFORMANCE.md)
+penalty did not improve the selected configuration. See
+[the October 22 performance analysis](research/2026-10-22-performance-analysis.md)
 for the measurements and their limits.
 
 Recordings are split into pieces of at most 15 seconds, favoring
@@ -96,10 +100,10 @@ drafting pass still running when more audio arrives or the recording ends is abo
 the client sends `abort` with the request's id, and native stops between decoder steps.
 The text never depends on timing, only the speed does.
 
-Dictionary bias phrases cross the authenticated worker pipe with each segment.
-The worker creates a fresh native context graph for that request, using enabled
-terms and correction targets. Clearing or editing the dictionary changes the
-next recording without reloading model weights. Literal corrections still run
+Dictionary bias phrases cross the authenticated worker pipe with each request.
+For the CPU model, the worker creates a fresh native context graph for that
+request, using enabled terms and correction targets. Clearing or editing the
+dictionary changes the next recording without reloading model weights. Literal corrections still run
 after all segments are joined.
 
 The shipped `parakeet-110m.bpe.vocab` is NVIDIA's unchanged 10,962-byte tokenizer
@@ -121,15 +125,15 @@ model or native runtime is added.
 The published `speech-cpu.config` disables ONNX Runtime's CPU memory arena so temporary
 inference allocations are released after each request. Memory-pattern planning stays
 enabled. The 15-second segment limit bounds temporary memory. The smaller model replaced
-the 0.6B v2 model; this build has one model configuration.
+the 0.6B v2 model.
 Keep this configuration file beside the executable when copying a build.
 
 For source builds, place the same pinned assets under the output directory's
-`models/parakeet-110m`, use the release script, or select their directory in Settings.
+`models/parakeet-110m`, or use the release script.
 The `%LOCALAPPDATA%\Freehand\models\parakeet-110m` cache may be reused at build time.
 Packaged operation uses the installed assets independently of that folder.
 
-An old custom path to 0.6B v2 assets fails verification. Select **Use bundled model**
+An old custom path to 0.6B v2 assets fails verification. Select **Use bundled speech model**
 after installing this build. The previous installed app remains unchanged until deployment.
 
 ## Troubleshooting
@@ -137,15 +141,15 @@ after installing this build. The previous installed app remains unchanged until 
 | Symptom | Action |
 |---|---|
 | Model installed, unloaded | Start dictation; this is the normal idle state. |
-| Custom path unavailable | Select **Use bundled model** in Settings. |
-| Bundled asset verification fails | Choose **Repair**, or run the installer again. |
+| Custom path unavailable | Select **Use bundled speech model** in Settings. |
+| Bundled asset verification fails | Choose **Repair speech model** to run the saved installer again. |
 | No audio heard | Check the microphone connection and Windows desktop microphone access. |
 | Worker fails twice | Choose **Retry** or **Discard** for the retained recording. |
 | Text delivery incomplete | Check the target and use **Copy**; automatic delivery will not repeat. |
 
 Settings can open the local diagnostic log folder. Logs contain state and timing metadata,
 not audio or transcript text. Machine measurements and their limits are recorded in
-[WINDOWS-VERIFICATION.md](WINDOWS-VERIFICATION.md).
+[the October 9 verification record](research/2026-10-09-windows-verification.md).
 
 The model's attribution and CC-BY-4.0 identification are included in
 `THIRD-PARTY-NOTICES.txt` in the installation, along with dependency notices under `licenses`.

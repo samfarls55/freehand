@@ -1,7 +1,7 @@
 # Dictation accuracy within the Wispr Flow budget
 
 Implementation measurements and remaining limits are recorded in
-[the accuracy validation](ACCURACY-VALIDATION.md).
+[the accuracy validation](2026-10-29-accuracy-validation.md).
 
 Reviewed October 29, 2026. This is a recommendation and evaluation plan. No speech,
 cleanup, package or installed-app behavior changed during this review.
@@ -46,10 +46,10 @@ the installed copy was still 1.0.2.
 | Single final insertion with SendInput | Preserve it. Cleanup must finish or fall back before delivery. |
 | No language-model cleanup | Grammar repair, false-start removal and contextual backtracking remain open. |
 
-Sources: [speech configuration](PARAKEET-WINDOWS.md),
-[transcriber](../src/Freehand.Speech/ParakeetTranscriber.cs),
-[dictation engine](../src/Freehand.Core/DictationEngine.cs),
-[recording buffer](../src/Freehand.Core/RecordingBuffer.cs).
+Sources: [speech configuration](../speech-models.md),
+[transcriber](../../src/Freehand.Speech/ParakeetTranscriber.cs),
+[dictation engine](../../src/Freehand.Core/DictationEngine.cs),
+[recording buffer](../../src/Freehand.Core/RecordingBuffer.cs).
 
 The earlier public-speech test improved from 71 to 67 word errors across 2,285
 words, or 3.11% to 2.93%. Deletions rose from six to seven. That experiment did
@@ -57,7 +57,7 @@ not solve missing words and did not measure Sam's conversational dictation.
 The tuned speech process retained about 196 MiB private memory and peaked around
 290 MiB resident memory in a small fixture sequence. Its 11-second clip took
 209-212 ms to decode. These exclude the desktop UI, delivery and cleanup, and
-are not current whole-app latency percentiles. [Recorded results](PERFORMANCE.md).
+are not current whole-app latency percentiles. [Recorded results](2026-10-22-performance-analysis.md).
 
 A read-only snapshot during this review found the installed desktop process at
 147.9 MiB working set and its child speech worker at 233.2 MiB. Their summed
@@ -107,7 +107,7 @@ The fix was merged October 21, 2026. It aligns NeMo log-mel preprocessing with
 the model's training implementation. The report includes Windows int8 Parakeet
 110M and recovery of words on attenuated audio. Freehand's pinned 1.13.5 source
 lacks the change. Exact source comparisons are in the
-[model evidence](DICTATION-MODEL-EVIDENCE.md).
+[model evidence](2026-10-29-dictation-model-evidence.md).
 
 This is an upstream defect with a plausible connection to Sam's missing words.
 It is not yet a demonstrated cause in Freehand. For prioritization only, estimate
@@ -163,7 +163,7 @@ audio evidence that is absent from the transcript.
 | Hosted, single-pass text cleanup | Include as the full-cleanup comparison because it keeps model weights off the PC. It must still pass the same total delay cap, including network and failure fallback. |
 
 Verified artifact sizes and integration limitations are in the
-[model evidence](DICTATION-MODEL-EVIDENCE.md). A model file's size is not its RAM
+[model evidence](2026-10-29-dictation-model-evidence.md). A model file's size is not its RAM
 usage. Memory mapping does not make resident weight pages free.
 
 Edit tagging is a real alternative to full rewriting.

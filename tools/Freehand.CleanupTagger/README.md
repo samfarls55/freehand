@@ -1,7 +1,7 @@
 # Cleanup tagger training
 
 These scripts train and export the ELECTRA-small tagger that transcript cleanup runs
-(`src/Freehand.Core/CleanupTagger.cs`). See [transcript cleanup](../../docs/TRANSCRIPT-CLEANUP.md)
+(`src/Freehand.Core/CleanupTagger.cs`). See [transcript cleanup](../../docs/transcript-cleanup.md)
 for what the model does in the app.
 
 | Script | Does |

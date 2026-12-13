@@ -11,7 +11,7 @@ namespace Freehand.Speech;
 /// <para>
 /// Windows has no counterpart to Apple's <c>SpeechAnalyzer</c>, so unlike the macOS build —
 /// where Parakeet is an optional upgrade — this is the only engine, and the app cannot
-/// transcribe until the model files are downloaded. See <c>docs/PARAKEET-WINDOWS.md</c>.
+/// transcribe until the model files are downloaded. See <c>docs/speech-models.md</c>.
 /// </para>
 /// <para>
 /// The pinned Windows runtime uses CPU inference on four threads. The model manifest

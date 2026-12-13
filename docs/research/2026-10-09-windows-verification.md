@@ -1,6 +1,6 @@
 # Windows verification
 
-The [October 22 performance analysis](PERFORMANCE.md) records a later source audit,
+The [October 22 performance analysis](2026-10-22-performance-analysis.md) records a later source audit,
 before-and-after native-worker measurements, capture conversion fixes, and current
 validation. The earlier release measurements below remain as historical results.
 
@@ -23,7 +23,7 @@ Coverage includes capture and model-load overlap, early key release, idle shutdo
 
 The release script produces a self-contained x64 application and a per-user installer. The package contains the runtime, reflected Windows platform assembly, native dependencies, pinned model, known speech fixture, manifests, and third-party notices. The installer validates the payload and model, then runs the installed executable's model check and self-test.
 
-The packaged executable's `--selftest` verifies dictionary and storage behavior, reflected platform loading, native speech-model loading, known speech transcription, and worker stop/restart. Run it using the instructions in the [README](../README.md#verify-the-package).
+The packaged executable's `--selftest` verifies dictionary and storage behavior, reflected platform loading, native speech-model loading, known speech transcription, and worker stop/restart. Run it using the instructions in the [README](../../README.md#verify-the-package).
 
 Before publication, installation checks covered repeat installation, upgrade, model corruption detection, repair, and uninstall. Upgrade preserved settings, dictionary, and history. Uninstall removed application files and Windows registrations while preserving user data.
 
@@ -37,7 +37,7 @@ Detailed local package and benchmark logs remain outside the public repository b
 
 These measurements came from the same Windows implementation before its rename to Freehand. The development machine ran Windows 11 with an Intel Core Ultra 7 155H, 22 logical processors, and about 16 GB of RAM. Measurements are observations on that machine, not minimum requirements or performance guarantees.
 
-Speech inference used CPU, four threads, 128 features, and `nemo_transducer`. The fixture was the first ten seconds of the pinned JFK speech sample identified in [the third-party notices](../packaging/THIRD-PARTY-NOTICES.txt). The resulting transcript had 108 characters. P95 used nearest rank.
+Speech inference used CPU, four threads, 128 features, and `nemo_transducer`. The fixture was the first ten seconds of the pinned JFK speech sample identified in [the third-party notices](../../packaging/THIRD-PARTY-NOTICES.txt). The resulting transcript had 108 characters. P95 used nearest rank.
 
 | Measurement | Result | Limit |
 |---|---|---|

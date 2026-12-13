@@ -67,7 +67,7 @@ dictionary; add test rules there as needed. `dev.ps1 -BuildOnly` builds and prep
 the profile without opening a window.
 
 Transcript cleanup runs in process after dictionary correction and number
-formatting, before the single text delivery. See [transcript cleanup](TRANSCRIPT-CLEANUP.md)
+formatting, before the single text delivery. See [transcript cleanup](transcript-cleanup.md)
 for its rules and test vectors.
 
 The SonarQube job runs the .NET tests under the pinned `dotnet-coverage` tool and
@@ -167,8 +167,8 @@ after success or restoration of the previous version. Development and isolated p
 not check for updates or launch the installed updater.
 
 The first updater-enabled build requires a manual installation because older copies
-cannot discover releases. Use `deploy-local.ps1` to bootstrap this computer. After the
-workflow is merged, installed copies will offer newer published versions.
+cannot discover releases. Use `deploy-local.ps1` to bootstrap this computer. After that,
+installed copies offer newer published versions.
 
 For packaging changes, also run:
 

@@ -7,13 +7,16 @@ build, packaging, regression, and upgrade checks.
 Coverage exclusions in `.github/workflows/build.yml` are limited to:
 
 - `tools/**`: evaluation tools, pinned upstream normalization code, and native build
-  preparation. The scorer has 44 contract checks; frozen replay results are recorded
-  separately in `ACCURACY-HILLCLIMB.md`.
-- The three accuracy development and fixture scripts: these prepare optional model
-  assets and replay inputs. They are outside the installed application. Fresh-cache
-  fixture download and checksum validation were checked locally.
-- `GgmlTranscriber.cs` and `SpeechPresenceDetector.cs`: optional GPU-preview native
-  integration. Hosted Windows CI lacks the discrete Vulkan hardware used for the
+  preparation. The scorer has 44 contract checks. The
+  [accuracy hillclimb](research/2026-10-29-accuracy-hillclimb.md) records the frozen
+  replay results separately.
+- `dev-accuracy.ps1`, `evaluate-dictation.ps1`, `benchmark.ps1`, `record-test-set.ps1`,
+  and `prepare-dictation-fixtures.py` in `scripts/`. These accuracy, benchmark, and
+  fixture scripts prepare optional model assets, record test sets, and replay inputs.
+  They are outside the installed application. Fresh-cache fixture download and
+  checksum validation were checked locally.
+- `GgmlTranscriber.cs`, `SpeechPresenceDetector.cs`, and `VulkanDiscreteGpuProbe.cs`:
+  optional GPU-preview native integration. Hosted Windows CI lacks the discrete Vulkan hardware used for the
   recorded model, speech-presence, accuracy, and memory verification.
 - `DesktopDeliveryBenchmark.cs`, `EngineeringChecks.cs`, and
   `WindowsGpuMemoryReader.cs` and `WindowsDeliveryProbe.cs`: diagnostic measurement and self-test infrastructure.
@@ -25,10 +28,11 @@ desktop executable's lifecycle self-test under the .NET coverage profiler.
 
 ## Reviewed static-analysis findings
 
-The two Python command-line tools intentionally read and write paths supplied by
-their local operator. They do not accept paths from a server or cross a permission
-boundary. S8707 is excluded only for those two files; imposing a fixed directory
-would break their documented CLI contracts.
+The Python command-line tools under `tools/` and `scripts/prepare-dictation-fixtures.py`
+intentionally read and write paths supplied by their local operator. They do not accept
+paths from a server or cross a permission boundary. S8707 is excluded only for
+`tools/**/*.py` and that fixture script. Imposing a fixed directory would break their
+documented CLI contracts.
 
 The scorer's S1244 finding is an exact boundary assertion: one deletion in twenty
 words must produce the same literal 0.05 used as the strict rejection threshold.
