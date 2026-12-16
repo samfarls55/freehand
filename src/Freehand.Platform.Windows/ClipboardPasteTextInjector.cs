@@ -14,16 +14,19 @@ public sealed class ClipboardPasteTextInjector : ITargetedTextInjector
         await InjectAsync(text, WindowsForeground.Capture(), cancellationToken).ConfigureAwait(false) == DeliveryOutcome.Delivered;
 
     /// <inheritdoc />
-    public ValueTask<DeliveryOutcome> InjectAsync(string text, ForegroundTarget target, CancellationToken cancellationToken)
+    public ValueTask<DeliveryOutcome> InjectAsync(string text, ForegroundTarget target, CancellationToken cancellationToken,
+        Action<string>? report = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!WindowsForeground.IsCurrent(target)) return ValueTask.FromResult(DeliveryOutcome.TargetChanged);
         if (text.Length == 0) return ValueTask.FromResult(DeliveryOutcome.Delivered);
 
         if (target.FocusedControl == 0) target = target with { FocusedControl = WindowsForeground.FocusedWindow(target) };
-        if (target.FocusedControl != 0 && !text.Contains('\0'))
+        if (target.FocusedControl == 0) report?.Invoke("typing-fallback-no-focused-control");
+        else if (text.Contains('\0')) report?.Invoke("typing-fallback-embedded-null");
+        else
         {
-            using var paste = new WindowsClipboardPaste(target);
+            using var paste = new WindowsClipboardPaste(target, report);
             var result = paste.Deliver(text, cancellationToken);
             if (result is { } outcome) return ValueTask.FromResult(outcome);
         }

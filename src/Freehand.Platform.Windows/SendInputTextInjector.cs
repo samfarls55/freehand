@@ -190,7 +190,8 @@ public sealed class SendInputTextInjector : ITargetedTextInjector
         await InjectAsync(text, WindowsForeground.Capture(), cancellationToken).ConfigureAwait(false) == DeliveryOutcome.Delivered;
 
     /// <inheritdoc />
-    public ValueTask<DeliveryOutcome> InjectAsync(string text, ForegroundTarget target, CancellationToken cancellationToken)
+    public ValueTask<DeliveryOutcome> InjectAsync(string text, ForegroundTarget target, CancellationToken cancellationToken,
+        Action<string>? report = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!_isCurrent(target)) return ValueTask.FromResult(DeliveryOutcome.TargetChanged);

@@ -9,6 +9,73 @@ namespace Freehand.Windows.Tests;
 [Collection("Native text delivery")]
 public sealed class ClipboardPasteTests
 {
+    [Theory]
+    [InlineData(0, 1, "Opened")]
+    [InlineData(2, 3, "Recovered")]
+    [InlineData(6, 6, "Busy")]
+    public void Only_a_busy_clipboard_is_retried(int failures, int attempts, string expected)
+    {
+        var calls = 0;
+        var events = new List<string>();
+        var result = WindowsClipboardPaste.OpenForPaste(() => ++calls > failures, () => true, events.Add, CancellationToken.None);
+        Assert.Equal(expected, result.ToString());
+        Assert.Equal(attempts, calls);
+        if (failures == 0) Assert.Empty(events);
+        else Assert.Equal("clipboard-open-retry", Assert.Single(events));
+    }
+
+    [Fact]
+    public void Losing_focus_during_contention_aborts_before_reopening()
+    {
+        var calls = 0;
+        var result = WindowsClipboardPaste.OpenForPaste(() => ++calls > 1, () => false, null, CancellationToken.None);
+        Assert.Equal(WindowsClipboardPaste.OpenResult.TargetChanged, result);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void Cancellation_during_contention_aborts_before_reopening()
+    {
+        using var stop = new CancellationTokenSource();
+        var calls = 0;
+        Assert.Throws<OperationCanceledException>(() =>
+            WindowsClipboardPaste.OpenForPaste(() => ++calls > 1, () => true, _ => stop.Cancel(), stop.Token));
+        Assert.Equal(1, calls);
+    }
+
+    [DesktopTheory]
+    [InlineData(true, "clipboard-open-recovered")]
+    [InlineData(false, "typing-fallback-clipboard-busy")]
+    public async Task Clipboard_contention_delivers_once_and_reports_the_route(bool releaseEarly, string expected)
+    {
+        using var field = new WindowsDeliveryProbe();
+        var target = field.BeginTrial();
+        var events = new List<string>();
+        using var release = new ManualResetEventSlim();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        const string text = "Only once.";
+        // Keep the clipboard open on this thread until the injector on a different thread
+        // has seen the lock, or exhausted its retries. No timing race with the first open.
+        Assert.True(OpenClipboard(0));
+        Task<DeliveryOutcome> delivery;
+        try
+        {
+            delivery = Task.Run(async () => await new ClipboardPasteTextInjector().InjectAsync(text, target, deadline.Token,
+                name =>
+                {
+                    events.Add(name);
+                    if (name == (releaseEarly ? "clipboard-open-retry" : expected)) release.Set();
+                }));
+            release.Wait(deadline.Token);
+        }
+        finally { CloseClipboard(); }
+
+        Assert.Equal(DeliveryOutcome.Delivered, await delivery);
+        Assert.Equal(["clipboard-open-retry", expected], events);
+        while (field.ReadText() != text && !deadline.IsCancellationRequested) await Task.Delay(20);
+        Assert.Equal(text, field.ReadText());
+    }
+
     [DesktopFact]
     public async Task Ole_and_app_specific_clipboard_formats_are_pasted_and_come_back()
     {

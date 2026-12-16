@@ -19,6 +19,7 @@ internal sealed class WindowsClipboardPaste : IDisposable
     private static readonly uint[] OleOwnership = [RegisterClipboardFormat("DataObject"), RegisterClipboardFormat("Ole Private Data")];
 
     private readonly ForegroundTarget _target;
+    private readonly Action<string>? _report;
     private readonly WindowProcedure _procedure;
     private readonly List<(uint Format, nint Handle)> _original = [];
     private readonly nint _window;
@@ -27,9 +28,10 @@ internal sealed class WindowsClipboardPaste : IDisposable
     private long _readAt;
     private bool _shortcutStarted;
 
-    internal WindowsClipboardPaste(ForegroundTarget target)
+    internal WindowsClipboardPaste(ForegroundTarget target, Action<string>? report = null)
     {
         _target = target;
+        _report = report;
         _procedure = HandleMessage;
         _window = CreateWindow(0, "STATIC", "", 0, 0, 0, 0, 0, new nint(-3), 0, 0, 0);
         if (_window != 0) _defaultProcedure = SetWindowLongPtr(_window, -4, Marshal.GetFunctionPointerForDelegate(_procedure));
@@ -38,7 +40,8 @@ internal sealed class WindowsClipboardPaste : IDisposable
     // A null outcome allows keyboard fallback. It is used only before a shortcut can reach the target.
     internal DeliveryOutcome? Deliver(string text, CancellationToken token)
     {
-        if (_defaultProcedure == 0 || PrivacyFormat == 0) return null;
+        if (_defaultProcedure == 0) return Fallback("paste-window");
+        if (PrivacyFormat == 0) return Fallback("privacy-format");
         var (useInsert, restoreDelay) = ClipboardPasteTextInjector.PasteBehavior(_target.ProcessId);
         var started = Stopwatch.GetTimestamp();
         while (SendInputTextInjector.ModifiersHeld())
@@ -49,91 +52,126 @@ internal sealed class WindowsClipboardPaste : IDisposable
             Thread.Sleep(5);
         }
 
+        if (!PrepareTranscript(text)) return Fallback("prepare-text");
         if (!TargetHasFocus()) return DeliveryOutcome.TargetChanged;
-        if (!Prepare(text)) return TargetHasFocus() ? null : DeliveryOutcome.TargetChanged;
-
+        var opened = OpenForPaste(() => OpenClipboard(_window), TargetHasFocus, _report, token);
+        if (opened == OpenResult.TargetChanged) return DeliveryOutcome.TargetChanged;
+        if (opened == OpenResult.Busy) return Fallback("clipboard-busy");
         try
         {
+            if (opened == OpenResult.Recovered) _report?.Invoke("clipboard-open-recovered");
+            if (SaveClipboard() is { } failure) return Fallback(failure);
             token.ThrowIfCancellationRequested();
             if (!TargetHasFocus()) return DeliveryOutcome.TargetChanged;
-            if (GetClipboardOwner() != _window || SendInputTextInjector.ModifiersHeld()) return DeliveryOutcome.PartialOrUncertain;
-
-            _shortcutStarted = true;
-            if (!SendInputTextInjector.SendPasteShortcut(useInsert)) return DeliveryOutcome.PartialOrUncertain;
-
-            started = Stopwatch.GetTimestamp();
-            while (GetClipboardOwner() == _window)
-            {
-                token.ThrowIfCancellationRequested();
-                PumpMessages();
-                if (_readAt != 0)
-                {
-                    if (Stopwatch.GetElapsedTime(_readAt) >= restoreDelay) return DeliveryOutcome.Delivered;
-                }
-                else
-                {
-                    if (!TargetHasFocus()) return DeliveryOutcome.PartialOrUncertain;
-                    // The target ignored the paste. Freehand keeps the transcript for Copy;
-                    // the user's own clipboard must come back.
-                    if (Stopwatch.GetElapsedTime(started) >= restoreDelay + TimeSpan.FromSeconds(1)) return DeliveryOutcome.PartialOrUncertain;
-                }
-                Thread.Sleep(5);
-            }
-
-            return _readAt == 0 ? DeliveryOutcome.PartialOrUncertain : DeliveryOutcome.Delivered;
+            if (PublishTranscript() is { } error) return Fallback(error);
         }
-        finally
+        finally { _ = CloseClipboard(); }
+
+        try { return SendAndWait(useInsert, restoreDelay, token); }
+        finally { Restore(); }
+    }
+
+    private DeliveryOutcome SendAndWait(bool useInsert, TimeSpan restoreDelay, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!TargetHasFocus()) return DeliveryOutcome.TargetChanged;
+        if (GetClipboardOwner() != _window || SendInputTextInjector.ModifiersHeld()) return DeliveryOutcome.PartialOrUncertain;
+
+        _shortcutStarted = true;
+        if (!SendInputTextInjector.SendPasteShortcut(useInsert)) return DeliveryOutcome.PartialOrUncertain;
+
+        var started = Stopwatch.GetTimestamp();
+        while (GetClipboardOwner() == _window)
         {
-            Restore();
+            token.ThrowIfCancellationRequested();
+            PumpMessages();
+            if (_readAt != 0)
+            {
+                if (Stopwatch.GetElapsedTime(_readAt) >= restoreDelay) return DeliveryOutcome.Delivered;
+            }
+            else
+            {
+                if (!TargetHasFocus()) return DeliveryOutcome.PartialOrUncertain;
+                // The target ignored the paste. Freehand keeps the transcript for Copy;
+                // the user's own clipboard must come back.
+                if (Stopwatch.GetElapsedTime(started) >= restoreDelay + TimeSpan.FromSeconds(1)) return DeliveryOutcome.PartialOrUncertain;
+            }
+            Thread.Sleep(5);
         }
+
+        return _readAt == 0 ? DeliveryOutcome.PartialOrUncertain : DeliveryOutcome.Delivered;
     }
 
     private bool TargetHasFocus() => WindowsForeground.IsCurrent(_target);
 
-    private bool Prepare(string text)
+    private DeliveryOutcome? Fallback(string reason)
+    {
+        if (!TargetHasFocus()) return DeliveryOutcome.TargetChanged;
+        _report?.Invoke("typing-fallback-" + reason);
+        return null;
+    }
+
+    internal enum OpenResult { Opened, Recovered, Busy, TargetChanged }
+
+    internal static OpenResult OpenForPaste(Func<bool> open, Func<bool> hasFocus, Action<string>? report, CancellationToken token)
+    {
+        if (open()) return OpenResult.Opened;
+        // Retry only acquisition. Replaying a shortcut could insert the transcript twice.
+        report?.Invoke("clipboard-open-retry");
+        for (var retry = 0; retry < 5; retry++)
+        {
+            Thread.Sleep(20);
+            token.ThrowIfCancellationRequested();
+            if (!hasFocus()) return OpenResult.TargetChanged;
+            if (open()) return OpenResult.Recovered;
+        }
+        return OpenResult.Busy;
+    }
+
+    private bool PrepareTranscript(string text)
     {
         var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Replace("\n", "\r\n", StringComparison.Ordinal);
         _transcript = Allocate(checked((nuint)(normalized.Length + 1) * sizeof(char)));
+        if (_transcript == 0) return false;
+        var pointer = GlobalLock(_transcript);
+        if (pointer == 0) return false;
+        Marshal.Copy(normalized.ToCharArray(), 0, pointer, normalized.Length);
+        _ = GlobalUnlock(_transcript);
+        return true;
+    }
+
+    private string? SaveClipboard()
+    {
+        // Copy every format before replacing the clipboard. Data that can't be copied stays with its owner.
+        for (uint format = 0; ;)
+        {
+            format = EnumClipboardFormats(format);
+            if (format == 0) return Marshal.GetLastPInvokeError() == 0 ? null : "enumerate-formats";
+            if (OleOwnership.Contains(format)) continue;
+            var handle = GetClipboardData(format);
+            if (handle == 0) return "read-format";
+            var copy = OleDuplicateData(handle, (ushort)format, 0);
+            if (copy == 0) return "duplicate-format";
+            _original.Add((format, copy));
+        }
+    }
+
+    private string? PublishTranscript()
+    {
         var privacy = Allocate(sizeof(uint));
+        if (privacy == 0) return "allocate-privacy";
         try
         {
-            if (_transcript == 0 || privacy == 0) return false;
-            var pointer = GlobalLock(_transcript);
-            if (pointer == 0) return false;
-            Marshal.Copy(normalized.ToCharArray(), 0, pointer, normalized.Length);
-            _ = GlobalUnlock(_transcript);
-            if (!OpenClipboard(_window)) return false;
-            try
+            if (!EmptyClipboard()) return "empty-clipboard";
+            if (SetClipboardData(PrivacyFormat, privacy) != 0)
             {
-                // Copy every format before replacing the clipboard. Data that can't be copied stays with its owner.
-                for (uint format = 0; ;)
-                {
-                    format = EnumClipboardFormats(format);
-                    if (format == 0)
-                    {
-                        if (Marshal.GetLastPInvokeError() != 0) return false;
-                        break;
-                    }
-                    if (OleOwnership.Contains(format)) continue;
-                    var handle = GetClipboardData(format);
-                    if (handle == 0) return false;
-                    var copy = OleDuplicateData(handle, (ushort)format, 0);
-                    if (copy == 0) return false;
-                    _original.Add((format, copy));
-                }
-
-                if (!TargetHasFocus() || !EmptyClipboard()) return false;
-                if (SetClipboardData(PrivacyFormat, privacy) != 0)
-                {
-                    privacy = 0;
-                    _ = SetClipboardData(UnicodeText, 0);
-                    if (IsClipboardFormatAvailable(UnicodeText)) return true;
-                }
-
-                RestoreOpenClipboard();
-                return false;
+                privacy = 0;
+                _ = SetClipboardData(UnicodeText, 0);
+                if (IsClipboardFormatAvailable(UnicodeText)) return null;
             }
-            finally { _ = CloseClipboard(); }
+
+            RestoreOpenClipboard();
+            return privacy == 0 ? "publish-text" : "publish-privacy";
         }
         finally { if (privacy != 0) _ = GlobalFree(privacy); }
     }

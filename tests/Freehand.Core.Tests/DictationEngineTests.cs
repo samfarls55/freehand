@@ -143,8 +143,34 @@ public sealed class DictationEngineTests
         public ValueTask<bool> InjectAsync(string text, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("The captured target must be used.");
 
-        public async ValueTask<DeliveryOutcome> InjectAsync(string text, ForegroundTarget target, CancellationToken cancellationToken) =>
-            await inner.InjectAsync(text, cancellationToken) ? DeliveryOutcome.Delivered : DeliveryOutcome.PartialOrUncertain;
+        public async ValueTask<DeliveryOutcome> InjectAsync(string text, ForegroundTarget target, CancellationToken cancellationToken,
+            Action<string>? report = null)
+        {
+            report?.Invoke("typing-fallback-clipboard-busy");
+            return await inner.InjectAsync(text, cancellationToken) ? DeliveryOutcome.Delivered : DeliveryOutcome.PartialOrUncertain;
+        }
+    }
+
+    [Fact]
+    public async Task Delivery_diagnostics_identify_the_job_without_including_text()
+    {
+        var directory = Directory.CreateTempSubdirectory("freehand-delivery-");
+        try
+        {
+            Guid job;
+            await using (var log = new DiagnosticLog(directory.FullName))
+            {
+                var hotkey = new FakeHotkeySource();
+                await using var engine = new DictationEngine(FakeAudioCapture.Tone(0.4), hotkey,
+                    new FakeTranscriber("Private dictation."), new TargetedRecordingInjector(new()), () => [], log: log);
+                await DictateAsync(hotkey, engine);
+                job = engine.LastResult!.JobId;
+            }
+            var entries = await File.ReadAllTextAsync(Path.Combine(directory.FullName, "freehand.log"));
+            entries.ShouldContain($"job={job} event=typing-fallback-clipboard-busy");
+            entries.ShouldNotContain("Private dictation");
+        }
+        finally { directory.Delete(true); }
     }
 
     [Fact]
