@@ -34,8 +34,9 @@ public enum DeliveryOutcome
 /// <summary>An injector that checks focus before every block.</summary>
 public interface ITargetedTextInjector : ITextInjector
 {
-    /// <summary>Delivers only while the original target remains foreground.</summary>
-    ValueTask<DeliveryOutcome> InjectAsync(string text, ForegroundTarget target, CancellationToken cancellationToken);
+    /// <summary>Delivers while the target remains foreground. Report only fixed diagnostic names, never content.</summary>
+    ValueTask<DeliveryOutcome> InjectAsync(string text, ForegroundTarget target, CancellationToken cancellationToken,
+        Action<string>? report = null);
 }
 
 /// <summary>Separate from recording state so loading can overlap capture.</summary>

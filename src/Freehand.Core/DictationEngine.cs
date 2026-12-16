@@ -478,7 +478,8 @@ public sealed class DictationEngine : IAsyncDisposable
                     try
                     {
                         delivery = _injector is ITargetedTextInjector targeted
-                            ? await targeted.InjectAsync(insertionText, job.Target, _lifetime.Token).ConfigureAwait(false)
+                            ? await targeted.InjectAsync(insertionText, job.Target, _lifetime.Token,
+                                name => _log?.Write(job.Id, name)).ConfigureAwait(false)
                             : await _injector.InjectAsync(insertionText, _lifetime.Token).ConfigureAwait(false) ? DeliveryOutcome.Delivered : DeliveryOutcome.PartialOrUncertain;
                     }
                     finally
