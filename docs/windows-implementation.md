@@ -48,8 +48,9 @@ or transcript text.
 
 The platform captures the foreground HWND and process identity before recording.
 Delivery checks that identity, then inserts the text with one clipboard paste. The paste
-shortcut goes through `SendInput`, and the previous clipboard is restored afterward. When
-the clipboard can't be preserved, delivery falls back to paced `SendInput` typing, which
+shortcut goes through `SendInput`, and the previous clipboard is restored afterward, minus
+any format that can't be read. The diagnostic log names each skipped format. When the
+clipboard can't be saved, delivery falls back to paced `SendInput` typing, which
 checks the identity throughout. Focus changes and partial delivery preserve text for Copy.
 Dictionary correction semantics and shared vectors are unchanged. Enabled dictionary terms
 and the replacement side of corrections bias recognition.

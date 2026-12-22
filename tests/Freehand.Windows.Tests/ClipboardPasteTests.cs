@@ -114,6 +114,70 @@ public sealed class ClipboardPasteTests
         finally { CloseClipboard(); }
     }
 
+    [DesktopFact]
+    public async Task An_unreadable_format_is_skipped_and_the_rest_comes_back()
+    {
+        // Setting a format to null lists it without any data behind it.
+        var unreadable = RegisterClipboardFormat("Freehand.Tests.Never Supplied");
+        var marker = RegisterClipboardFormat("CanIncludeInClipboardHistory");
+        Assert.True(OpenClipboard(0));
+        try
+        {
+            Assert.True(EmptyClipboard());
+            _ = SetClipboardData(unreadable, 0);
+            _ = SetClipboardData(marker, 0);
+            Assert.NotEqual(0, SetClipboardData(13, Global(Encoding.Unicode.GetBytes("copied before\0"))));
+            Assert.True(IsClipboardFormatAvailable(unreadable));
+            Assert.Equal(0, GetClipboardData(unreadable));
+        }
+        finally { CloseClipboard(); }
+
+        using var field = new WindowsDeliveryProbe();
+        var target = field.BeginTrial();
+        var events = new List<string>();
+        using (var paste = new WindowsClipboardPaste(target, events.Add))
+        {
+            Assert.Equal(DeliveryOutcome.Delivered, paste.Deliver("Pasted, not typed.", CancellationToken.None));
+        }
+        Assert.Contains("clipboard-skipped-Freehand-Tests-Never-Supplied", events);
+        Assert.DoesNotContain(events, name => name.StartsWith("typing-fallback", StringComparison.Ordinal));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (field.ReadText() != "Pasted, not typed." && !deadline.IsCancellationRequested) await Task.Delay(20);
+        Assert.Equal("Pasted, not typed.", field.ReadText());
+
+        Assert.True(OpenClipboard(0));
+        try
+        {
+            Assert.Equal("copied before", Encoding.Unicode.GetString(Read(13)).Split('\0')[0]);
+            Assert.False(IsClipboardFormatAvailable(unreadable));
+            Assert.Equal(new byte[4], Read(marker)[..4]); // zero keeps the copy out of clipboard history
+        }
+        finally { CloseClipboard(); }
+    }
+
+    [DesktopFact]
+    public void A_clipboard_with_nothing_readable_is_left_alone()
+    {
+        Assert.True(OpenClipboard(0));
+        try
+        {
+            Assert.True(EmptyClipboard());
+            _ = SetClipboardData(13, 0);
+        }
+        finally { CloseClipboard(); }
+
+        using var field = new WindowsDeliveryProbe();
+        var target = field.BeginTrial();
+        var events = new List<string>();
+        using (var paste = new WindowsClipboardPaste(target, events.Add))
+        {
+            Assert.Null(paste.Deliver("Typed instead.", CancellationToken.None));
+        }
+        Assert.Contains("clipboard-skipped-format-13", events);
+        Assert.Contains("typing-fallback-read-format", events);
+        Assert.True(IsClipboardFormatAvailable(13));
+    }
+
     private static nint Global(byte[] bytes)
     {
         var memory = GlobalAlloc(0x42, (nuint)bytes.Length);
