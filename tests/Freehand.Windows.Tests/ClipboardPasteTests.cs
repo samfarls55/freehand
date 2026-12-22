@@ -178,6 +178,50 @@ public sealed class ClipboardPasteTests
         Assert.True(IsClipboardFormatAvailable(13));
     }
 
+    [DesktopFact]
+    public void A_slow_clipboard_owner_is_asked_for_only_one_format()
+    {
+        var requests = 0;
+        nint original = 0;
+        WindowProcedure slow = (window, message, wParam, lParam) =>
+        {
+            if (message != 0x0305) return CallWindowProc(original, window, message, wParam, lParam);
+            requests++; // WM_RENDERFORMAT: answer late, without supplying the data
+            Thread.Sleep(TimeSpan.FromSeconds(1.1));
+            return 0;
+        };
+        var owner = CreateWindow(0, "STATIC", "", 0, 0, 0, 0, 0, new nint(-3), 0, 0, 0);
+        original = SetWindowLongPtr(owner, -4, Marshal.GetFunctionPointerForDelegate(slow));
+        try
+        {
+            Assert.True(OpenClipboard(owner));
+            try
+            {
+                Assert.True(EmptyClipboard());
+                _ = SetClipboardData(RegisterClipboardFormat("Freehand.Tests.Slow"), 0);
+                _ = SetClipboardData(RegisterClipboardFormat("CanIncludeInClipboardHistory"), 0);
+                _ = SetClipboardData(13, 0);
+            }
+            finally { CloseClipboard(); }
+
+            using var field = new WindowsDeliveryProbe();
+            var target = field.BeginTrial();
+            var events = new List<string>();
+            using (var paste = new WindowsClipboardPaste(target, events.Add))
+            {
+                Assert.Null(paste.Deliver("Typed instead.", CancellationToken.None));
+            }
+            Assert.Equal(1, requests);
+            Assert.Equal(["clipboard-slow-Freehand-Tests-Slow", "typing-fallback-read-format"],
+                events.Where(name => !name.StartsWith("clipboard-open", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            DestroyWindow(owner);
+            GC.KeepAlive(slow);
+        }
+    }
+
     private static nint Global(byte[] bytes)
     {
         var memory = GlobalAlloc(0x42, (nuint)bytes.Length);
@@ -196,6 +240,11 @@ public sealed class ClipboardPasteTests
         return bytes;
     }
 
+    private delegate nint WindowProcedure(nint window, uint message, nuint wParam, nint lParam);
+    [DllImport("user32.dll", EntryPoint = "CreateWindowExW", CharSet = CharSet.Unicode)] private static extern nint CreateWindow(uint ex, string cls, string title, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint param);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern nint SetWindowLongPtr(nint window, int index, nint value);
+    [DllImport("user32.dll", EntryPoint = "CallWindowProcW")] private static extern nint CallWindowProc(nint proc, nint window, uint message, nuint wParam, nint lParam);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DestroyWindow(nint window);
     [DllImport("user32.dll", EntryPoint = "RegisterClipboardFormatW", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormat(string name);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool OpenClipboard(nint window);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool CloseClipboard();

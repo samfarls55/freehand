@@ -164,7 +164,11 @@ internal sealed class WindowsClipboardPaste : IDisposable
             var marker = PrivacyMarkers.Contains(format);
             var handle = GetClipboardData(format);
             // A hung owner can block every read, so don't wait on its remaining formats.
-            if (handle == 0 && Stopwatch.GetElapsedTime(started) >= UnreadableTimeout) return "read-format";
+            if (handle == 0 && Stopwatch.GetElapsedTime(started) >= UnreadableTimeout)
+            {
+                _report?.Invoke("clipboard-slow-" + FormatName(format));
+                return "read-format";
+            }
             if (handle == 0 && marker)
             {
                 // The marker works by being present, and zero is its most private value.
