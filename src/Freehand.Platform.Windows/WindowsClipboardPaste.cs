@@ -9,11 +9,17 @@ internal sealed class WindowsClipboardPaste : IDisposable
     private const uint UnicodeText = 13;
     private const uint Bitmap = 2;
     private const uint Palette = 9;
+    private const uint Locale = 16;
+    private const uint FirstRegisteredFormat = 0xC000;
     private const uint RenderFormat = 0x0305;
     private const uint RenderAllFormats = 0x0306;
     private static readonly TimeSpan ModifierTimeout = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan UnreadableTimeout = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan RestoreTimeout = TimeSpan.FromSeconds(5);
     private static readonly uint PrivacyFormat = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
+    // An app can add any of these to keep a copy, such as a password, out of clipboard history and sync.
+    private static readonly uint[] PrivacyMarkers = [PrivacyFormat, RegisterClipboardFormat("CanIncludeInClipboardHistory"),
+        RegisterClipboardFormat("CanUploadToCloudClipboard"), RegisterClipboardFormat("Clipboard Viewer Ignore")];
     // OLE's clipboard bookkeeping only describes OLE's own ownership. The content formats
     // beside it are restored; these would point the next OleGetClipboard at a stale owner.
     private static readonly uint[] OleOwnership = [RegisterClipboardFormat("DataObject"), RegisterClipboardFormat("Ole Private Data")];
@@ -142,18 +148,55 @@ internal sealed class WindowsClipboardPaste : IDisposable
 
     private string? SaveClipboard()
     {
-        // Copy every format before replacing the clipboard. Data that can't be copied stays with its owner.
+        // Copy every readable format before replacing the clipboard. Apps can list formats they never supply,
+        // so one that can't be read is skipped unless nothing else holds the user's copy.
+        var started = Stopwatch.GetTimestamp();
+        var (saved, skipped) = (false, false);
         for (uint format = 0; ;)
         {
             format = EnumClipboardFormats(format);
-            if (format == 0) return Marshal.GetLastPInvokeError() == 0 ? null : "enumerate-formats";
+            if (format == 0)
+            {
+                if (Marshal.GetLastPInvokeError() != 0) return "enumerate-formats";
+                return skipped && !saved ? "read-format" : null;
+            }
             if (OleOwnership.Contains(format)) continue;
+            var marker = PrivacyMarkers.Contains(format);
             var handle = GetClipboardData(format);
-            if (handle == 0) return "read-format";
+            // A hung owner can block every read, so don't wait on its remaining formats.
+            if (handle == 0 && Stopwatch.GetElapsedTime(started) >= UnreadableTimeout)
+            {
+                _report?.Invoke("clipboard-slow-" + FormatName(format));
+                return "read-format";
+            }
+            if (handle == 0 && marker)
+            {
+                // The marker works by being present, and zero is its most private value.
+                var zero = Allocate(sizeof(uint));
+                if (zero == 0) return "allocate-privacy";
+                _original.Add((format, zero));
+                continue;
+            }
+            if (handle == 0)
+            {
+                _report?.Invoke("clipboard-skipped-" + FormatName(format));
+                skipped = true;
+                continue;
+            }
             var copy = OleDuplicateData(handle, (ushort)format, 0);
             if (copy == 0) return "duplicate-format";
             _original.Add((format, copy));
+            // Windows adds a locale beside any text, even text that can't be read.
+            saved |= format != Locale && !marker;
         }
+    }
+
+    private static string FormatName(uint format)
+    {
+        var name = new char[64];
+        var length = format < FirstRegisteredFormat ? 0 : GetClipboardFormatName(format, name, name.Length);
+        return length == 0 ? $"format-{format}"
+            : string.Concat(name.Take(length).Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-'));
     }
 
     private string? PublishTranscript()
@@ -262,6 +305,7 @@ internal sealed class WindowsClipboardPaste : IDisposable
     [DllImport("user32.dll", EntryPoint = "DispatchMessageW")] private static extern nint DispatchMessage(ref Message message);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DestroyWindow(nint window);
     [DllImport("user32.dll", EntryPoint = "RegisterClipboardFormatW", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormat(string name);
+    [DllImport("user32.dll", EntryPoint = "GetClipboardFormatNameW", CharSet = CharSet.Unicode)] private static extern int GetClipboardFormatName(uint format, [Out] char[] name, int capacity);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool OpenClipboard(nint window);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool CloseClipboard();
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool EmptyClipboard();
